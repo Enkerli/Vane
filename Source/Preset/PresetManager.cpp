@@ -43,8 +43,8 @@ void PresetManager::loadPreset(const juce::String& name)
 
     auto xml = juce::XmlDocument::parse(file);
     if (xml && xml->hasTagName(apvts.state.getType())) {
-        vane::reedmodel::upgrade(*xml);
-        apvts.replaceState(juce::ValueTree::fromXml(*xml));
+        if (applyState) applyState(*xml);
+        else { vane::reedmodel::upgrade(*xml); apvts.replaceState(juce::ValueTree::fromXml(*xml)); }
         apvts.state.setProperty("presetName", name, nullptr);   // authoritative name
         currentPresetName = name;
     }
@@ -67,8 +67,8 @@ bool PresetManager::importFromClipboard()
     auto xml = juce::XmlDocument::parse(text);
     if (!xml || !xml->hasTagName(apvts.state.getType())) return false;
 
-    vane::reedmodel::upgrade(*xml);
-    apvts.replaceState(juce::ValueTree::fromXml(*xml));
+    if (applyState) applyState(*xml);
+    else { vane::reedmodel::upgrade(*xml); apvts.replaceState(juce::ValueTree::fromXml(*xml)); }
     // Clear name: state is live in memory but not persisted to disk yet.
     // The editor shows "-- init --" until the user saves with a name.
     currentPresetName.clear();

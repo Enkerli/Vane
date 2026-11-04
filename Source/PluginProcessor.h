@@ -67,6 +67,9 @@ public:
 
     void getStateInformation(juce::MemoryBlock&) override;
     void setStateInformation(const void*, int) override;
+    // Apply a whole saved state (parameters + tuning, wavetable, curves, migrations).
+    // Message thread. Used by setStateInformation, preset loads and imports.
+    void loadStateXml(const juce::XmlElement& state);
 
     juce::AudioProcessorValueTreeState apvts;
     PresetManager presetManager;

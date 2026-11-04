@@ -35,6 +35,7 @@ VaneProcessor::VaneProcessor()
       presetManager(apvts),
       profileManager(apvts)
 {
+    presetManager.applyState = [this] (const juce::XmlElement& x) { loadStateXml (x); };
     // 15 voices: one per MPE member channel in the lower zone (channels 2–16).
     // MPESynthesiser has no "sound" concept — voices handle everything directly.
     //
@@ -1089,8 +1090,20 @@ void VaneProcessor::migrateLegacyRoutingToSlots(const juce::XmlElement& xml)
 
 void VaneProcessor::setStateInformation(const void* data, int size)
 {
-    auto xml = getXmlFromBinary(data, size);
-    if (!xml || !xml->hasTagName(apvts.state.getType())) return;
+    if (auto xml = getXmlFromBinary(data, size))
+        loadStateXml(*xml);
+}
+
+// Everything a saved state brings back, whatever its route (DAW project, preset browser,
+// text or clipboard import): the parameters, then the state properties that live outside
+// them (tuning source and table, wavetable, curves, chord sequences) and the legacy
+// migrations. Loading presets used to replace the state only, so their tuning source
+// (and wavetable, curves...) were ignored until the next project load.
+void VaneProcessor::loadStateXml(const juce::XmlElement& loaded)
+{
+    if (!loaded.hasTagName(apvts.state.getType())) return;
+    juce::XmlElement copy (loaded);   // upgrade() edits it
+    juce::XmlElement* xml = &copy;
 
     vane::reedmodel::upgrade(*xml);   // the saved model's name wins over its number
     apvts.replaceState(juce::ValueTree::fromXml(*xml));
