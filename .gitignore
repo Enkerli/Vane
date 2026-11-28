@@ -12,3 +12,4 @@ Vane Design/.thumbnail
 # editor (WebVaneEditor.*) remains under Source/WebUI here.
 webui.local.cmake
 Tools/wasm/vane-dsp.wasm
+__pycache__/
