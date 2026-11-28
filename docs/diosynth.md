@@ -41,9 +41,10 @@ needed for it.
 | Dio Smoothie Dry | same, no glide, a drier room |
 | Dio WindCore Reed | the same routes on WindCore |
 
-Install by copying the `.vanepreset` files to
-`~/Library/Application Support/Vane/Presets/` (macOS) or the same `Vane/Presets`
-folder under the user application data directory elsewhere.
+Install by copying the `.vanepreset` files to `~/Library/Vane/Presets/` on macOS
+(JUCE's user application data folder is `~/Library` there), or the `Vane/Presets`
+folder under the user application data directory elsewhere (`~/.config` on Linux,
+`AppData/Roaming` on Windows).
 
 ## Smoother breath
 
