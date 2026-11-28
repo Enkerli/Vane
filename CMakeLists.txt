@@ -346,6 +346,7 @@ vane_targets(target_sources PRIVATE
     Source/Tests/TransientTests.cpp
     Source/Tests/WavetableTests.cpp
     Source/Tests/ChordTests.cpp
+    Source/Tests/Cc14Tests.cpp
 )
 
 vane_targets(target_include_directories PRIVATE Source MiniSax/Source WindCore)
@@ -512,6 +513,7 @@ target_sources(VaneRenderProbe PRIVATE
     Source/Tests/TransientTests.cpp
     Source/Tests/WavetableTests.cpp
     Source/Tests/ChordTests.cpp
+    Source/Tests/Cc14Tests.cpp
 )
 target_include_directories(VaneRenderProbe PRIVATE Source MiniSax/Source WindCore "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(VaneRenderProbe PUBLIC
@@ -561,6 +563,7 @@ target_sources(VanePerfRender PRIVATE
     Source/Tests/TransientTests.cpp
     Source/Tests/WavetableTests.cpp
     Source/Tests/ChordTests.cpp
+    Source/Tests/Cc14Tests.cpp
 )
 target_include_directories(VanePerfRender PRIVATE Source MiniSax/Source WindCore "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(VanePerfRender PUBLIC

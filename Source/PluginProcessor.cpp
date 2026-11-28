@@ -130,6 +130,7 @@ VaneProcessor::VaneProcessor()
                 v->setWaveguideModel(apvts.getRawParameterValue("waveguideModel"));
                 v->setWindCore(&windCharacter);
                 v->setMasterBendRange(&masterBendRange);
+                v->setStandardChannels(&routeStdMask);
                 v->setVoiceParams(apvts.getRawParameterValue("voiceTongue"), apvts.getRawParameterValue("voiceChiff"), apvts.getRawParameterValue("voiceVowel"), apvts.getRawParameterValue("voiceBreath"), apvts.getRawParameterValue("voiceUpper"));
                 v->setGlideLUT(glideLUT.data());
                 v->setChordParams(apvts.getRawParameterValue("unisonMode"),
@@ -776,7 +777,13 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
                         || (routeModMask.load (std::memory_order_relaxed) & (1u << (ch - 1)));
         if (msg.isController()) {
             const int cc = msg.getControllerNumber();
-            if (modOK) modMatrix.setCCValue(cc, static_cast<float>(msg.getControllerValue()) / 127.0f);
+            // 14-bit pairs (CC n + CC n+32) become one control at 14 bits; every
+            // CC is still stored on its own number too (MIDI/Cc14.h).
+            if (modOK) {
+                Cc14Pairer::Out outs[2];
+                const int n = cc14.process (ch, cc, msg.getControllerValue(), outs);
+                for (int i = 0; i < n; ++i) modMatrix.setCCValue (outs[i].cc, outs[i].value);
+            }
             // Has a real wind controller ever spoken on this instance? Only the
             // breath and expression CCs count — CC74 streams from any MPE
             // keyboard whether or not the player is blowing, so counting it
@@ -797,7 +804,9 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             if (ccLearnArm.load(std::memory_order_relaxed) >= 0) {
                 const int breathCC = pMacroBreathCC ? (int) std::lround(pMacroBreathCC->load()) : 2;
                 const int exprCC   = pMacroExprCC   ? (int) std::lround(pMacroExprCC->load())   : 11;
-                if (cc != 74 && cc != breathCC && cc != exprCC) {
+                // Nor the LSB half of a 14-bit pair (CC34 under a 14-bit breath on CC2).
+                if (cc != 74 && cc != breathCC && cc != exprCC
+                    && cc != breathCC + 32 && cc != exprCC + 32 && ! cc14.isPairedLsb (ch, cc)) {
                     ccLearnResult.store(cc, std::memory_order_relaxed);
                     ccLearnArm.store(-1, std::memory_order_relaxed);
                 }

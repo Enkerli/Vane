@@ -21,8 +21,16 @@ def build():
 
 
 def midi_events(path, transpose=0):
+    """Notes, breath and bend from a MIDI file, as render() events.
+
+    Breath is CC2, read at 14 bits when the file carries CC34 as its LSB (MIDI
+    1.0 pairing: CC n + CC n+32), as the suite's Breath Router sends it; a
+    7-bit-only file reads exactly as before (value / 127). Same rule as Vane's
+    Source/MIDI/Cc14.h.
+    """
     import mido
     ev, t = [], 0.0
+    msb, wide = None, False          # last breath MSB; seen a 14-bit pair yet?
     for m in mido.MidiFile(path):
         t += m.time
         if m.type == "note_on" and m.velocity > 0:
@@ -30,7 +38,11 @@ def midi_events(path, transpose=0):
         elif m.type == "note_off" or (m.type == "note_on" and m.velocity == 0):
             ev.append((t, "off", m.note + transpose))
         elif m.type == "control_change" and m.control == 2:
-            ev.append((t, "breath", m.value / 127.0))
+            msb = m.value
+            ev.append((t, "breath", m.value * 128 / 16383.0 if wide else m.value / 127.0))
+        elif m.type == "control_change" and m.control == 34 and msb is not None:
+            wide = True
+            ev.append((t, "breath", (msb * 128 + m.value) / 16383.0))
         elif m.type == "pitchwheel":
             ev.append((t, "bend", m.pitch / 8192.0 * 2.0))
     ev.append((t + 0.6, "end", 0))

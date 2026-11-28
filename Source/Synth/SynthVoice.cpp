@@ -692,8 +692,12 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
     //     (divide by masterPitchbendRange=2) and store it in `pitchbend`, so it is
     //     always correct here without any extra sharedGlobalPB indirection.
     //   Range = nonMPEPBRange (default 2 st, the MIDI standard).
-    const bool  isMasterChannelNote = (currentlyPlayingNote.midiChannel <= 1);
-    const float kBendRangeSemitones = isMasterChannelNote
+    //   A standard controller on another channel (a Diosynth on channel 5, an EWI
+    //   on 3) is the same case: its notes arrive on a member channel, so JUCE hands
+    //   us its bend as per-note pitchbend, but it means 2 st, not 48. The rig marks
+    //   those channels (isStandardChannel); only the range changes, not the value.
+    const bool  useStandardRange = isStandardChannel(currentlyPlayingNote.midiChannel);
+    const float kBendRangeSemitones = useStandardRange
                                       ? (paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f)
                                       : (paramPBRange       ? paramPBRange->load()       : 48.0f);
     float totalSemitones = pitchbend * kBendRangeSemitones

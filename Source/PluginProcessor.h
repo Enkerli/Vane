@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include "Synth/SynthVoice.h"
+#include "MIDI/Cc14.h"
 #include "VoiceTracker.h"   // WindCore/: follows a voice on the audio input (level, consonants, vowel, pitch)
 #include "VoiceNotes.h"     // WindCore/: the notes that pitch is singing
 #include "Synth/FormantFilter.h"
@@ -142,10 +143,18 @@ public:
     // notes on the sequencer's channel, modulation on the wind's.
     std::atomic<uint16_t> routeNotesMask { 0xFFFF };
     std::atomic<uint16_t> routeModMask   { 0xFFFF };
-    void setMidiRouting (int notes, int mod) {
+    // Channels played by a standard (non-MPE) controller: notes there bend by
+    // nonMPEPBRange (2 st by default), not the MPE per-note range (48 st).
+    // Compiled by the UI from rig instances whose catalog entry is mpe:false.
+    // Channel 1 is always standard (the MPE master channel), as before.
+    std::atomic<uint16_t> routeStdMask   { 0x0001 };
+    void setMidiRouting (int notes, int mod, int standard = 0x0001) {
         routeNotesMask.store ((uint16_t) (notes & 0xFFFF), std::memory_order_relaxed);
         routeModMask  .store ((uint16_t) (mod   & 0xFFFF), std::memory_order_relaxed);
+        routeStdMask  .store ((uint16_t) ((standard | 0x0001) & 0xFFFF), std::memory_order_relaxed);
     }
+    // 14-bit CC pairing (CC n + CC n+32), audio thread only. See MIDI/Cc14.h.
+    Cc14Pairer cc14;
 
     // ── MIDI probe (diagnostics) ───────────────────────────────────────────────
     // Measures what the HOST routes to us in processBlock: how many events, and

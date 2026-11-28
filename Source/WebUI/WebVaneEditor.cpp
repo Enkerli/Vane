@@ -442,7 +442,8 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
         })
         .withEventListener ("setMidiRouting", [owner] (const Array<var>& a) { // per-channel role masks
             if (a.isEmpty()) return;
-            owner->proc.setMidiRouting ((int) a[0]["notesMask"], (int) a[0]["modMask"]);
+            const int stdMask = a[0].hasProperty ("stdMask") ? (int) a[0]["stdMask"] : 0x0001;
+            owner->proc.setMidiRouting ((int) a[0]["notesMask"], (int) a[0]["modMask"], stdMask);
         })
         .withEventListener ("setMacroCC", [owner] (const Array<var>& a) {     // breath/expr CC# bind
             if (a.isEmpty()) return;

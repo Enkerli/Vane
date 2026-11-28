@@ -176,6 +176,14 @@ public:
     /** A voice on the audio input articulating WindCore: Voice Tongue (a switch), Voice Onset Noise (0..3) and Voice Vowel Strength (0..1) and Voice Breath Follow (0..1). */
     /** The lower zone's master pitch-bend range in semitones, as the host last set it (published per block). */
     void setMasterBendRange(const std::atomic<float>* range) noexcept { masterBendRangeSrc = range; }
+    // Channels played by a standard (non-MPE) controller (the rig's mpe:false
+    // instances). Their notes bend by nonMPEPBRange, not the MPE range.
+    void setStandardChannels(const std::atomic<uint16_t>* mask) noexcept { standardChannelsSrc = mask; }
+    bool isStandardChannel(int ch) const noexcept {
+        if (ch <= 1) return true;
+        return standardChannelsSrc != nullptr && ch <= 16
+            && ((standardChannelsSrc->load(std::memory_order_relaxed) >> (ch - 1)) & 1u) != 0;
+    }
     float masterBendRange() const noexcept {
         const float r = masterBendRangeSrc != nullptr ? masterBendRangeSrc->load(std::memory_order_relaxed) : 2.0f;
         return r > 0.01f ? r : 2.0f;
@@ -484,6 +492,7 @@ private:
     float                                         windBreathPrev = 0.0f;   // breath at the end of the last block (ramped per sample)
     std::atomic<float>*                           paramWgModel = nullptr;  // 0 MiniSax, 1 WindCore
     const std::atomic<float>*                     masterBendRangeSrc = nullptr;
+    const std::atomic<uint16_t>*                  standardChannelsSrc = nullptr;
     std::atomic<float>*                           paramVoiceTongue = nullptr;
     std::atomic<float>*                           paramVoiceChiff  = nullptr;
     std::atomic<float>*                           paramVoiceVowel  = nullptr;
