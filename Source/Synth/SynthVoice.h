@@ -273,7 +273,7 @@ public:
     float meterNoteHz()    const { return baseHz; }
     float meterPressure()  const { return pressure; }    // 0..1 (MPE Z)
     float meterSlide()     const { return slide; }       // 0..1 (CC74 / Y)
-    float meterBend()      const { return pitchbend; }   // -1..1 (X)
+    float meterBend()      const { return juce::jlimit(-1.0f, 1.0f, pitchbend + masterBend); }   // -1..1 (X), the master channel's share included
     float meterVelocity()  const { return velocity; }    // 0..1
     float meterMorph()     const { return activeMorphForMeter; }  // live morph 0..1
 
