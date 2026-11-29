@@ -167,6 +167,7 @@ void SynthVoice::noteStarted()
     pitchbend = (note.midiChannel <= 1)
                 ? static_cast<float>(note.totalPitchbendInSemitones) / masterBendRange()
                 : note.pitchbend.asSignedFloat();
+    masterBend = (note.midiChannel <= 1) ? 0.0f : masterShareOf(note);
 
     baseHz    = tuning.noteToHz(note.initialNote, note.midiChannel);
     lastTuningEpoch = tuning.tuningEpoch();   // baseline for live retune (see renderNextBlock)
@@ -177,10 +178,10 @@ void SynthVoice::noteStarted()
     // Snap the pitchbend smoother to the current PB so note-on is click-free
     // even when PB was already active before the note started.
     {
-        const float kBend = (note.midiChannel <= 1)
-                            ? (paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f)
-                            : (paramPBRange       ? paramPBRange->load()       : 48.0f);
-        float pm = std::pow(2.0f, pitchbend * kBend / 12.0f);
+        const float stdRange = paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f;
+        const float kBend = isStandardChannel(note.midiChannel) ? stdRange
+                            : (paramPBRange ? paramPBRange->load() : 48.0f);
+        float pm = std::pow(2.0f, (pitchbend * kBend + masterBend * stdRange) / 12.0f);
         if (!std::isfinite(pm) || pm <= 0.0f) pm = 1.0f;
         smoothedPitchMult.setCurrentAndTargetValue(pm);
     }
@@ -560,6 +561,7 @@ void SynthVoice::notePitchbendChanged()
     pitchbend = (currentlyPlayingNote.midiChannel <= 1)
                 ? static_cast<float>(currentlyPlayingNote.totalPitchbendInSemitones) / masterBendRange()
                 : currentlyPlayingNote.pitchbend.asSignedFloat();
+    masterBend = (currentlyPlayingNote.midiChannel <= 1) ? 0.0f : masterShareOf(currentlyPlayingNote);
 
     // baseHz is intentionally NOT re-queried here.  It was set in noteStarted()
     // and feeds smoothedHz, which is already running toward the correct target.
@@ -567,7 +569,7 @@ void SynthVoice::notePitchbendChanged()
     // MTS-ESP calls mid-note (MTS is note-on only), and (b) overwrite baseHz with
     // the same value while leaving smoothedHz's target unchanged — pure dead code.
     if (sharedMeterPitchbend)
-        sharedMeterPitchbend->store(pitchbend, std::memory_order_relaxed);
+        sharedMeterPitchbend->store(juce::jlimit(-1.0f, 1.0f, pitchbend + masterBend), std::memory_order_relaxed);
 }
 
 void SynthVoice::noteTimbreChanged()
@@ -700,7 +702,9 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
     const float kBendRangeSemitones = useStandardRange
                                       ? (paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f)
                                       : (paramPBRange       ? paramPBRange->load()       : 48.0f);
-    float totalSemitones = pitchbend * kBendRangeSemitones
+    // The master channel's bend on a member-channel note, at the standard range like channel 1's own notes.
+    const float masterSemis = masterBend * (paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f);
+    float totalSemitones = pitchbend * kBendRangeSemitones + masterSemis
                          + mods[ModDestID::OscPitchFine]
                          + detuneCents / 100.0f;
     float pitchMult = std::pow(2.0f, totalSemitones / 12.0f);

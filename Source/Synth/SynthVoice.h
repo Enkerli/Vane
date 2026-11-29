@@ -175,7 +175,19 @@ public:
     void setWindCore(const windcore::Character* character) noexcept { windCharacter = character; }
     /** A voice on the audio input articulating WindCore: Voice Tongue (a switch), Voice Onset Noise (0..3) and Voice Vowel Strength (0..1) and Voice Breath Follow (0..1). */
     /** The lower zone's master pitch-bend range in semitones, as the host last set it (published per block). */
-    void setMasterBendRange(const std::atomic<float>* range) noexcept { masterBendRangeSrc = range; }
+    void setMasterBendRange(const std::atomic<float>* range, const std::atomic<float>* perNote = nullptr) noexcept
+    { masterBendRangeSrc = range; perNoteBendRangeSrc = perNote; }
+    float perNoteBendRange() const noexcept {
+        const float r = perNoteBendRangeSrc != nullptr ? perNoteBendRangeSrc->load(std::memory_order_relaxed) : 48.0f;
+        return r > 0.01f ? r : 48.0f;
+    }
+    // A member-channel note's share of the master-channel bend, -1..1. In MPE, a bend on the master channel
+    // (channel 1) moves every note; JUCE folds it into totalPitchbendInSemitones only. Bitwig sends a standard
+    // controller's bend there while its notes sit on member channels.
+    float masterShareOf(const juce::MPENote& n) const noexcept {
+        const float perNoteSemis = n.pitchbend.asSignedFloat() * perNoteBendRange();
+        return (static_cast<float>(n.totalPitchbendInSemitones) - perNoteSemis) / masterBendRange();
+    }
     // Channels played by a standard (non-MPE) controller (the rig's mpe:false
     // instances). Their notes bend by nonMPEPBRange, not the MPE range.
     // Once the host has configured MPE itself (an MPE Configuration Message), its member channels are MPE whatever
@@ -261,7 +273,7 @@ public:
     float meterNoteHz()    const { return baseHz; }
     float meterPressure()  const { return pressure; }    // 0..1 (MPE Z)
     float meterSlide()     const { return slide; }       // 0..1 (CC74 / Y)
-    float meterBend()      const { return pitchbend; }   // -1..1 (X)
+    float meterBend()      const { return juce::jlimit(-1.0f, 1.0f, pitchbend + masterBend); }   // -1..1 (X), the master channel's share included
     float meterVelocity()  const { return velocity; }    // 0..1
     float meterMorph()     const { return activeMorphForMeter; }  // live morph 0..1
 
@@ -439,6 +451,7 @@ private:
     float pressure  = 0.0f;   // 0..1
     float slide     = 0.0f;   // 0..1 (CC74)
     float pitchbend = 0.0f;   // -1..1
+    float masterBend = 0.0f;  // member-channel notes: the master channel's bend, -1..1 (see masterShareOf)
     float velocity  = 0.0f;   // 0..1
     float keytrackVal = 0.0f; // note pitch, bipolar around C4 (note 60), ±4 oct → ±1
     float activeMorphForMeter = 0.0f;   // last block's modulated morph 0..1
@@ -496,6 +509,7 @@ private:
     float                                         windBreathPrev = 0.0f;   // breath at the end of the last block (ramped per sample)
     std::atomic<float>*                           paramWgModel = nullptr;  // 0 MiniSax, 1 WindCore
     const std::atomic<float>*                     masterBendRangeSrc = nullptr;
+    const std::atomic<float>*                     perNoteBendRangeSrc = nullptr;
     const std::atomic<uint16_t>*                  standardChannelsSrc = nullptr;
     const std::atomic<bool>*                      hostMpeSrc = nullptr;
     std::atomic<float>*                           paramVoiceTongue = nullptr;

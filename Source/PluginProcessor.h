@@ -169,11 +169,17 @@ public:
     struct MidiProbe {
         std::atomic<uint64_t> events     { 0 };   // total channel-voice events seen
         std::atomic<uint32_t> channelMask { 0 };  // bit (ch-1) set if channel ch seen
+        std::atomic<uint64_t> bends      { 0 };   // pitch-bend messages seen
+        std::atomic<int32_t>  lastBend   { -1 };  // the last one: channel << 16 | value 0..16383
+        std::atomic<uint64_t> rpn6       { 0 };   // MPE Configuration Messages seen (RPN 6)
     };
     MidiProbe midiProbe;
     void resetMidiProbe() {
         midiProbe.events.store (0, std::memory_order_relaxed);
         midiProbe.channelMask.store (0, std::memory_order_relaxed);
+        midiProbe.bends.store (0, std::memory_order_relaxed);
+        midiProbe.lastBend.store (-1, std::memory_order_relaxed);
+        midiProbe.rpn6.store (0, std::memory_order_relaxed);
     }
 
     // ── Virtual MIDI input ports (experiment) ──────────────────────────────────
@@ -427,6 +433,7 @@ private:
     windcore::VoiceNotes voiceNotes;
     juce::MidiBuffer     voiceMidi;                    // this block's notes from the voice (to the synth, and out)
     std::atomic<float>   masterBendRange { 2.0f };     // the MPE lower zone's master pitch-bend range (a host may set it)
+    std::atomic<float>   perNoteBendRange { 48.0f };   // and its per-note range (member channels)
     juce::MidiBuffer     hostMidiKept;                 // with Voice Pitch on: the host's MIDI without its notes
     int voiceCC2 = -1, voiceCC74 = -1;                 // last expression values sent out
     std::atomic<float>* pVoicePitch = nullptr;         // 0 off, 1 notes, 2 glide
