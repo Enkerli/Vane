@@ -726,8 +726,15 @@ void WebVaneEditor::sendMidiProbe()
         }));
     }
 
+    const int lb = proc.midiProbe.lastBend.load (std::memory_order_relaxed);
     webView.emitEventIfBrowserIsVisible ("midiProbe", makeObj ({
         { "events",   events },
+        { "bends",    (double) proc.midiProbe.bends.load (std::memory_order_relaxed) },
+        { "bendCh",   lb < 0 ? 0 : (lb >> 16) },
+        { "bendValue", lb < 0 ? -1 : (lb & 0xFFFF) },
+        { "mpeConfigs", (double) proc.midiProbe.rpn6.load (std::memory_order_relaxed) },
+        { "hostMpe",  proc.hostMpe.load (std::memory_order_relaxed) },
+        { "voiceBend", (double) proc.meterPitchbend.load (std::memory_order_relaxed) },
         { "channels", juce::var (channels) },
         { "sources",  juce::var (sources) },
         { "vports",   juce::var (vps) },

@@ -129,7 +129,7 @@ VaneProcessor::VaneProcessor()
                 v->setWaveguideHandoff(&lastWaveguideVoice);
                 v->setWaveguideModel(apvts.getRawParameterValue("waveguideModel"));
                 v->setWindCore(&windCharacter);
-                v->setMasterBendRange(&masterBendRange);
+                v->setMasterBendRange(&masterBendRange, &perNoteBendRange);
                 v->setStandardChannels(&routeStdMask, &hostMpe);
                 v->setVoiceParams(apvts.getRawParameterValue("voiceTongue"), apvts.getRawParameterValue("voiceChiff"), apvts.getRawParameterValue("voiceVowel"), apvts.getRawParameterValue("voiceBreath"), apvts.getRawParameterValue("voiceUpper"));
                 v->setGlideLUT(glideLUT.data());
@@ -771,6 +771,10 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         if (chValid) {
             midiProbe.events.fetch_add (1, std::memory_order_relaxed);
             midiProbe.channelMask.fetch_or (1u << (ch - 1), std::memory_order_relaxed);
+            if (msg.isPitchWheel()) {
+                midiProbe.bends.fetch_add (1, std::memory_order_relaxed);
+                midiProbe.lastBend.store ((ch << 16) | msg.getPitchWheelValue(), std::memory_order_relaxed);
+            }
         }
         // Rig routing: a channel only feeds the mod matrix if its "mod" role is on.
         const bool modOK = ! chValid
@@ -783,7 +787,10 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
                 if (cc == 101) rpnMsb[ch - 1] = (uint8_t) msg.getControllerValue();
                 else if (cc == 100) rpnLsb[ch - 1] = (uint8_t) msg.getControllerValue();
                 else if (cc == 6 && rpnMsb[ch - 1] == 0 && rpnLsb[ch - 1] == 6 && (ch == 1 || ch == 16))
+                {
                     hostMpe.store (msg.getControllerValue() > 0, std::memory_order_relaxed);
+                    midiProbe.rpn6.fetch_add (1, std::memory_order_relaxed);
+                }
             }
             // 14-bit pairs (CC n + CC n+32) become one control at 14 bits; every
             // CC is still stored on its own number too (MIDI/Cc14.h).
@@ -985,6 +992,7 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     {
         const auto zone = synth.getZoneLayout().getLowerZone();
         masterBendRange.store(zone.isActive() ? (float) zone.masterPitchbendRange : 2.0f, std::memory_order_relaxed);
+        perNoteBendRange.store(zone.isActive() ? (float) zone.perNotePitchbendRange : 48.0f, std::memory_order_relaxed);
     }
 
     // MIDI out: only what the voice made (incoming MIDI is not passed through). With Voice MIDI Out on, its
