@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Two modes, one object</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2f669f}a:hover{color:#1f4b78}
+</style>
+</helmet>
+<div style="width: 1800px; height: 1240px; box-sizing: border-box; padding: 44px 52px; background: #f5f2eb; font-family: Inter, system-ui, sans-serif; color: #2d2b27; display: flex; flex-direction: column; gap: 20px">
+  <div>
+    <div style="font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 600; color: #6b665a">Run 3 · 1 · The shape of the app</div>
+    <div style="font-size: 32px; line-height: 40px; font-weight: 700; letter-spacing: -0.02em; margin-top: 6px">Two modes and one object. Everything else is either inside the Sound, a rare setting, or outside Vane.</div>
+    <div style="font-size: 16px; line-height: 24px; color: #4b463e; margin-top: 8px; max-width: 1500px">Today Vane has eight places (three tabs, four Stage views, a Rig modal) and no modes. A player opening it can't tell what they are meant to do here. The proposal: <b>Play</b> is the default and asks for nothing; <b>Design</b> is where you open the Sound and work on it by ear.</div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; font-size: 14px; line-height: 21px">
+    <div style="background: #2d2b27; color: #f5f2eb; border-radius: 16px; padding: 18px 18px; display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 600; color: #d8d0bf">Mode · the main one</div>
+      <b style="font-size: 22px">Play</b>
+      <span>Any device, often no one looking at the screen. iPad on stage, Pi, FM1, a DAW track.</span>
+      <span style="color: #d8d0bf">Shows: the Sound's name, previous and next, tuning name, one quiet "something arrives" light, <b style="color: #f5f2eb">Keep</b> (save the last phrase or minutes), panic.</span>
+      <span style="color: #d8d0bf">Works without a screen: program change picks the Sound, a footswitch or CC triggers Keep.</span>
+    </div>
+    <div style="background: #fcfbf7; border: 2px solid #2d2b27; border-radius: 16px; padding: 18px 18px; display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 600; color: #4b463e">Mode · the workshop</div>
+      <b style="font-size: 22px">Design</b>
+      <span>At a desk, or on the iPad to test. Hold a note, move a slider, listen.</span>
+      <span style="color: #4b463e">Shows: the open Sound on one screen, one scroll at most; <b style="color: #2d2b27">compare A/B</b>, snapshots and undo ("that was better"); <b style="color: #2d2b27">What moved?</b>, to scrub back to the moment the sound changed by itself and see which values moved.</span>
+    </div>
+    <div style="background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 18px 18px; display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 600; color: #4b463e">The object</div>
+      <b style="font-size: 22px">A Sound</b>
+      <span>What a preset is, and what a program change selects.</span>
+      <span style="color: #4b463e"><b style="color: #2d2b27">Played by</b> (breath, keys, voice; what it expects) · <b style="color: #2d2b27">Source</b> (oscillator or a model, with its own controls) · <b style="color: #2d2b27">Shape</b> (filter, Vowel filter, attack sample) · <b style="color: #2d2b27">Space</b> (room) · <b style="color: #2d2b27">Movement</b> (its routes) · <b style="color: #2d2b27">Playing</b> (mono legato, portamento, chords).</span>
+    </div>
+    <div style="background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 18px 18px; display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 600; color: #4b463e">Rare · Vane-wide</div>
+      <b style="font-size: 22px">Settings</b>
+      <span>Set once per setup, never per Sound.</span>
+      <span style="color: #4b463e">Tuning source (MTS-ESP or internal) · <b style="color: #2d2b27">What Vane hears</b>: a read-only summary of the inputs, learned from what arrives or told by a peer · audio-in state · compatibility (older routes, models this build lacks) · theme.</span>
+    </div>
+    <div style="background: #f3eee3; border: 1px dashed #b6b0a1; border-radius: 16px; padding: 18px 18px; display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 600; color: #4b463e">Not Vane's job</div>
+      <b style="font-size: 22px">Outside</b>
+      <span>Vane plays well with others; it isn't where playflows are built.</span>
+      <span style="color: #4b463e">Rigs and playflows (Manifold) · breath shaping and flubs (Flue) · reverb chains (a convolver) · long recording (the host, mvane-yard). Vane <b style="color: #2d2b27">listens</b> to them, MIDI-CI style, and can show a peer's state so one window is enough.</span>
+    </div>
+  </div>
+
+  <div style="flex: 1; display: flex; gap: 18px; min-height: 0">
+    <div style="flex: 1; min-width: 0; background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 14px 22px; display: grid; grid-template-columns: 220px minmax(0, 1fr); font-size: 14px; line-height: 20px; align-content: start">
+      <div style="grid-column: 1 / -1; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 600; color: #4b463e; padding: 4px 0 8px">Where today's things go</div>
+      <sc-for list="{{moves}}" as="m" hint-placeholder-count="12">
+        <b style="padding: 8px 12px 8px 0; border-top: 1px solid #eae3d4">{{m.now}}</b>
+        <span style="padding: 8px 0; border-top: 1px solid #eae3d4">{{m.goes}}</span>
+      </sc-for>
+    </div>
+    <div style="width: 520px; flex: none; background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 18px 22px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 21px">
+      <div style="font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 600; color: #4b463e">Basic UX rules it adopts, from the audit of today's panel</div>
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="8">
+        <div><b>{{r.t}}</b> <span style="color: #4b463e">{{r.d}}</span></div>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1800,"height":1240}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var M = function (now, goes) { return { now: now, goes: goes }; };
+    var R = function (t, d) { return { t: t, d: d }; };
+    return {
+      moves: [
+        M('Presets tab', 'Play: the list you step through. Design: save, compare, revert. One library, not a tab.'),
+        M('Matrix tab', 'Design › Movement, inside the Sound; also a ring on each control it moves. The 24-slot list survives as a detail view.'),
+        M('Rig modal', 'Gone as a surface. "What Vane hears" in Settings, read-only, filled by what arrives, Manifold or MIDI-CI.'),
+        M('Stage, four views', 'Play: one light. Design: a Listen panel (spectrum, levels, What moved?). Notes view goes with tuning.'),
+        M('Tuning chip', 'Settings (source); Play shows the tuning’s name; voice snap later lives here.'),
+        M('Patch: 28 WindCore sliders', 'Design › Source: the model’s 6 to 8 main controls, then its groups. One line of text per control at most; the rest on request.'),
+        M('Legacy parameters', 'Settings › Compatibility. Never drawn inside a Sound. MiniSax only when MiniSax is the source.'),
+        M('Voice controls', 'Design › Played by, when the Sound is played by a voice (it replaces the controller). Both at once: a later option.'),
+        M('Synthetic breath', 'Design › Played by, when the Sound is played by keys.'),
+        M('Room, Vane FX', 'Design › Space. Vane FX is the same UI; "Played by" says audio in.'),
+        M('Capture (new)', 'Play: Keep. Library: Takes, each with the Sound it was played on.'),
+        M('Breath shaping, flubs', 'Flue. Vane shows "shaped upstream by Flue" when it knows, and doesn’t offer a second curve.')
+      ],
+      rules: [
+        R('One scroll, never two.', 'Today the page and the panel both scroll; that is the main disorientation.'),
+        R('Recognise, don’t read.', 'No paragraphs in the flow: name, two ends, value. Explanations on request.'),
+        R('Show only this Sound.', 'Controls that can’t act in this Sound aren’t drawn; nothing else hides or moves while you play.'),
+        R('Undo and compare.', 'Twiddling by ear needs a way back: undo, A/B, snapshot.'),
+        R('One name per thing.', 'The look-alike names from Run 1 and Pass 1, kept.'),
+        R('One primary action per screen.', 'Play: next Sound, Keep. Design: listen and adjust.'),
+        R('Touch first.', '44 pt targets, no hover, typed values, fine drag.'),
+        R('Defaults that play.', 'Any Sound speaks with whatever arrives: breath, pressure, velocity, voice. Not tuned to one rig.')
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

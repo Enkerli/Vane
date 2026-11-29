@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vane prototype, Play and Design</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2f669f}a:hover{color:#1f4b78}
+</style>
+</helmet>
+<div style="width: 1180px; height: 820px; box-sizing: border-box; font-family: Inter, system-ui, sans-serif; position: relative; overflow: hidden; background: #f5f2eb; color: #2d2b27">
+
+<!-- ===================== PLAY ===================== -->
+<sc-if value="{{isPlay}}" hint-placeholder-val="{{ true }}">
+<div style="position: absolute; inset: 0; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+
+  <div style="height: 52px; flex: none; display: flex; align-items: center; gap: 12px">
+    <div style="display: flex; background: #efebe2; border-radius: 12px; padding: 4px">
+      <button onClick="{{goPlay}}" style="height: 44px; padding: 0 18px; border: 0; border-radius: 9px; background: #2d2b27; color: #fcfbf7; font: inherit; font-size: 14px; font-weight: 600">Play</button>
+      <button onClick="{{goDesign}}" style="height: 44px; padding: 0 18px; border: 0; border-radius: 9px; background: transparent; color: #4b463e; font: inherit; font-size: 14px; cursor: pointer">Design</button>
+    </div>
+    <span style="font-size: 13px; color: #4b463e">Set: <b style="color: #2d2b27">{{set.name}}</b> · {{set.input}}</span>
+    <span style="flex: 1"></span>
+    <sc-for list="{{lights}}" as="l" hint-placeholder-count="5">
+      <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #4b463e"><span style="width: 10px; height: 10px; border-radius: 5px; background: {{l.bg}}; border: 2px solid {{l.color}}; box-sizing: border-box"></span>{{l.name}}</span>
+    </sc-for>
+    <button style="height: 44px; padding: 0 14px; border: 1px solid #d9b8a3; border-radius: 10px; background: #f7e6dc; color: #7a3412; font: inherit; font-size: 13px; font-weight: 600">Panic</button>
+  </div>
+
+  <div style="display: flex; gap: 12px; height: 204px; flex: none">
+    <button aria-label="Previous Sound" onClick="{{prevSound}}" style="width: 72px; border: 1px solid #eae3d4; border-radius: 16px; background: #fcfbf7; color: #2d2b27; font-size: 34px; cursor: pointer">‹</button>
+    <div style="flex: 1; min-width: 0; background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 18px 22px; display: flex; flex-direction: column; gap: 8px">
+      <span style="font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: #4b463e">Program {{cur.pc}} · played by {{cur.playedBy}}</span>
+      <span style="font-size: 40px; line-height: 46px; font-weight: 700; letter-spacing: -0.02em">{{cur.name}}</span>
+      <span style="font-size: 15px; color: #4b463e">{{cur.sourceLine}}</span>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto">
+        <span style="padding: 6px 12px; border-radius: 14px; background: #efebe2; font-size: 13px">Tuning · {{cur.tuning}}</span>
+        <span style="padding: 6px 12px; border-radius: 14px; background: #efebe2; font-size: 13px">Bend · {{cur.bend}}</span>
+        <span style="padding: 6px 12px; border-radius: 14px; background: #efebe2; font-size: 13px">{{cur.space}}</span>
+        <sc-if value="{{cur.needsAudio}}" hint-placeholder-val="{{ false }}"><span style="padding: 6px 12px; border-radius: 14px; background: #f6e1ea; color: #7d2449; font-size: 13px">needs audio in</span></sc-if>
+      </div>
+    </div>
+    <div style="width: 430px; flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+      <sc-for list="{{liveCtl}}" as="c" hint-placeholder-count="4">
+        <div style="background: #fcfbf7; border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; border: 2px solid {{c.ring}}">
+          <span style="display: flex; align-items: center; gap: 8px"><b style="font-size: 15px">{{c.n}}</b><span style="flex: 1"></span><span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #4b463e">{{c.vtxt}}</span></span>
+          <span style="display: block; height: 10px; border-radius: 5px; background: #efebe2; position: relative"><span style="position: absolute; top: 0; bottom: 0; left: {{c.l}}%; width: {{c.w}}%; background: {{c.fill}}; border-radius: 5px"></span></span>
+          <span style="font-size: 12px; color: {{c.srcColor}}">{{c.srcTxt}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <button aria-label="Next Sound" onClick="{{nextSound}}" style="width: 72px; border: 1px solid #eae3d4; border-radius: 16px; background: #fcfbf7; color: #2d2b27; font-size: 34px; cursor: pointer">›</button>
+  </div>
+
+  <!-- playing: mono wind -->
+  <sc-if value="{{isMono}}" hint-placeholder-val="{{ true }}">
+  <div style="display: flex; gap: 12px; height: 112px; flex: none">
+    <div style="flex: 1; min-width: 0; background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 10px 14px; display: flex; gap: 16px; align-items: stretch">
+      <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+        <span style="font-size: 12px; color: #4b463e">Breath <span style="color: #1f4b78">· shaped by Flue (curve 0.60, ceiling 0.92)</span> · <span style="color: #7a5c0f">bend</span></span>
+        <svg role="img" aria-label="Breath and bend over the last eight seconds" width="520" height="70" viewBox="0 0 520 70" preserveAspectRatio="none" style="display: block; width: 100%; height: 70px">
+          <line x1="0" y1="{{ceilY}}" x2="520" y2="{{ceilY}}" stroke="#b6b0a1" stroke-width="1" stroke-dasharray="4 4"></line>
+          <polyline points="{{breathPts}}" fill="none" stroke="#4b86c7" stroke-width="2.5"></polyline>
+          <polyline points="{{bendPts}}" fill="none" stroke="#c39529" stroke-width="1.5"></polyline>
+        </svg>
+      </div>
+      <div style="width: 170px; flex: none; display: flex; flex-direction: column; gap: 7px; justify-content: center">
+        <sc-for list="{{streams}}" as="s" hint-placeholder-count="4">
+          <span style="display: flex; align-items: center; gap: 8px; font-size: 12px; opacity: {{s.op}}"><span style="width: 62px; color: #4b463e">{{s.n}}</span><span style="flex: 1; height: 6px; border-radius: 3px; background: #efebe2; position: relative; display: block"><span style="position: absolute; top: 0; bottom: 0; left: {{s.l}}%; width: {{s.w}}%; background: {{s.c}}; border-radius: 3px"></span></span></span>
+        </sc-for>
+      </div>
+    </div>
+    <div style="width: 250px; flex: none; background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 12px 16px; display: flex; flex-direction: column; justify-content: center; gap: 2px">
+      <span style="font-size: 12px; color: #4b463e">Sounding</span>
+      <span style="font-size: 34px; line-height: 38px; font-weight: 700">{{note.name}}</span>
+      <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #4b463e">{{note.cents}}</span>
+    </div>
+  </div>
+  </sc-if>
+
+  <!-- playing: MPE, one lane per voice -->
+  <sc-if value="{{isMpe}}" hint-placeholder-val="{{ false }}">
+  <div style="display: flex; gap: 12px; height: 112px; flex: none">
+    <div style="width: 360px; flex: none; background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px">
+      <span style="font-size: 12px; color: #4b463e">Pressure per voice · blows each reed</span>
+      <svg role="img" aria-label="Pressure of each sounding voice over the last eight seconds" width="520" height="70" viewBox="0 0 520 70" preserveAspectRatio="none" style="display: block; width: 100%; height: 70px">
+        <polyline points="{{vl0}}" fill="none" stroke="#4b86c7" stroke-width="2"></polyline>
+        <polyline points="{{vl1}}" fill="none" stroke="#d28330" stroke-width="2"></polyline>
+        <polyline points="{{vl2}}" fill="none" stroke="#2d9d8a" stroke-width="2"></polyline>
+        <polyline points="{{vl3}}" fill="none" stroke="#a35bbf" stroke-width="2"></polyline>
+      </svg>
+    </div>
+    <div style="flex: 1; min-width: 0; background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 8px 14px; display: flex; flex-direction: column; gap: 4px">
+      <span style="display: grid; grid-template-columns: 16px 64px 1fr 1fr 1fr; gap: 10px; font-size: 11px; color: #4b463e"><span></span><span>Voice · {{voiceCount}}</span><span>Bend (own)</span><span>Slide</span><span>Pressure</span></span>
+      <sc-for list="{{vRows}}" as="v" hint-placeholder-count="4">
+        <span style="display: grid; grid-template-columns: 16px 64px 1fr 1fr 1fr; gap: 10px; align-items: center; font-size: 12px; min-height: 18px">
+          <span style="width: 10px; height: 10px; border-radius: 5px; background: {{v.c}}"></span>
+          <b>{{v.name}}</b>
+          <span style="display: flex; align-items: center; gap: 6px"><span style="flex: 1; height: 6px; border-radius: 3px; background: #efebe2; position: relative; display: block"><span style="position: absolute; top: -2px; bottom: -2px; left: {{v.bendL}}%; width: 3px; background: #c39529; border-radius: 2px"></span></span><span style="width: 44px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #4b463e">{{v.bendTxt}}</span></span>
+          <span style="height: 6px; border-radius: 3px; background: #efebe2; position: relative; display: block"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{v.slide}}%; background: #a35bbf; border-radius: 3px"></span></span>
+          <span style="height: 6px; border-radius: 3px; background: #efebe2; position: relative; display: block"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{v.press}}%; background: #d28330; border-radius: 3px"></span></span>
+        </span>
+      </sc-for>
+    </div>
+  </div>
+  </sc-if>
+
+  <!-- range -->
+  <div style="background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 10px 14px; flex: none; display: flex; flex-direction: column; gap: 6px">
+    <div style="display: flex; gap: 12px; font-size: 12px; color: #4b463e"><span><b style="color: #2d2b27">Range</b> · {{rangeTxt}}</span><span style="flex: 1"></span><sc-if value="{{nearLimit}}" hint-placeholder-val="{{ false }}"><span style="color: #9a5c18; font-weight: 600">near the top of the model's range</span></sc-if><span>darker cells: the tuning's scale · marks: note + its own bend</span></div>
+    <div style="position: relative; height: 36px">
+      <div style="position: absolute; left: 0; right: 0; top: 0; height: 26px; display: flex; gap: 1px">
+        <sc-for list="{{cells}}" as="k" hint-placeholder-count="70">
+          <span title="{{k.label}}" style="flex: 1; height: 26px; border-radius: 2px; background: {{k.bg}}; display: block"></span>
+        </sc-for>
+      </div>
+      <sc-for list="{{marks}}" as="mk" hint-placeholder-count="1">
+        <span style="position: absolute; top: -3px; left: {{mk.l}}%; width: 4px; height: 32px; margin-left: -2px; border-radius: 2px; background: {{mk.c}}; display: block"></span>
+      </sc-for>
+      <div style="position: absolute; left: 0; right: 0; top: 27px; height: 10px; font-size: 9px; color: #4b463e">
+        <sc-for list="{{octLabels}}" as="o" hint-placeholder-count="6"><span style="position: absolute; left: {{o.l}}%">{{o.t}}</span></sc-for>
+      </div>
+    </div>
+  </div>
+
+  <div style="flex: 1; min-height: 0; display: flex; gap: 12px">
+    <div style="flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+      <sc-for list="{{setCards}}" as="s" hint-placeholder-count="4">
+        <button onClick="{{s.pick}}" style="text-align: left; font: inherit; color: #2d2b27; background: {{s.bg}}; border: 2px solid {{s.bd}}; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 4px; cursor: pointer">
+          <span style="font-size: 11px; color: #4b463e">PC {{s.pc}}</span>
+          <b style="font-size: 15px">{{s.name}}</b>
+          <span style="font-size: 12px; color: #4b463e">{{s.line}}</span>
+          <span style="font-size: 12px; color: #9a5c18; margin-top: auto">{{s.diff}}</span>
+        </button>
+      </sc-for>
+    </div>
+    <div style="width: 280px; flex: none; display: flex; flex-direction: column; gap: 8px">
+      <button onClick="{{keep}}" style="flex: 1; border: 0; border-radius: 16px; background: #b03a6c; color: #ffffff; font: inherit; font-size: 22px; font-weight: 700; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px">Keep<span style="font-size: 12px; font-weight: 500">the last phrase, with its settings</span></button>
+      <div style="display: flex; gap: 8px">
+        <button onClick="{{openTakes}}" style="flex: 1; height: 44px; border: 1px solid #ddd6ca; border-radius: 12px; background: #fcfbf7; color: #2d2b27; font: inherit; font-size: 14px; cursor: pointer">Takes · {{takeCount}}</button>
+        <button onClick="{{openSounds}}" style="flex: 1; height: 44px; border: 1px solid #ddd6ca; border-radius: 12px; background: #fcfbf7; color: #2d2b27; font: inherit; font-size: 14px; cursor: pointer">All sounds</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<sc-if value="{{showTakes}}" hint-placeholder-val="{{ false }}">
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 430px; background: #fcfbf7; border-top: 1px solid #ddd6ca; border-radius: 20px 20px 0 0; box-shadow: 0 -12px 40px rgba(45,43,39,0.15); padding: 18px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: center; gap: 12px"><b style="font-size: 18px">Takes</b><span style="font-size: 13px; color: #4b463e">each holds the MIDI, the audio, and the settings that made it</span><span style="flex: 1"></span><button onClick="{{closeSheet}}" style="height: 44px; padding: 0 16px; border: 1px solid #ddd6ca; border-radius: 10px; background: #fcfbf7; color: #2d2b27; font: inherit">Close</button></div>
+    <sc-if value="{{noTakes}}" hint-placeholder-val="{{ false }}"><div style="font-size: 14px; color: #4b463e; padding: 20px 0">Nothing kept yet. Play, then press Keep: the last phrase is saved, with the Sound and setup it was played on.</div></sc-if>
+    <sc-for list="{{takes}}" as="t" hint-placeholder-count="2">
+      <div style="display: flex; align-items: center; gap: 12px; background: #f3eee3; border-radius: 12px; padding: 10px 14px">
+        <b style="width: 150px; font-size: 14px">{{t.label}}</b>
+        <span style="flex: 1; font-size: 13px; color: #4b463e">{{t.sound}} · {{t.tuning}} · {{t.len}}</span>
+        <span style="padding: 4px 10px; border-radius: 10px; background: #fcfbf7; font-size: 12px">MIDI</span>
+        <span style="padding: 4px 10px; border-radius: 10px; background: #fcfbf7; font-size: 12px">Audio</span>
+        <span style="padding: 4px 10px; border-radius: 10px; background: #fcfbf7; font-size: 12px">Settings</span>
+        <button onClick="{{t.open}}" style="height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: #2d2b27; color: #fcfbf7; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer">Open in Design</button>
+      </div>
+    </sc-for>
+    <div style="margin-top: auto; font-size: 12px; color: #4b463e">Drag a take into the host: the MIDI clip starts with a program change and a settings message, so the clip alone brings its sound back.</div>
+  </div>
+</sc-if>
+
+<sc-if value="{{showSounds}}" hint-placeholder-val="{{ false }}">
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 520px; background: #fcfbf7; border-top: 1px solid #ddd6ca; border-radius: 20px 20px 0 0; box-shadow: 0 -12px 40px rgba(45,43,39,0.15); padding: 18px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: center; gap: 12px"><b style="font-size: 18px">All sounds</b><span style="font-size: 13px; color: #4b463e">sets for the stage, facets for finding</span><span style="flex: 1"></span><button onClick="{{closeSheet}}" style="height: 44px; padding: 0 16px; border: 1px solid #ddd6ca; border-radius: 10px; background: #fcfbf7; color: #2d2b27; font: inherit">Close</button></div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px">
+      <sc-for list="{{setChips}}" as="c" hint-placeholder-count="2">
+        <button onClick="{{c.pick}}" style="height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid {{c.bd}}; background: {{c.bg}}; color: {{c.fg}}; font: inherit; font-weight: 600; cursor: pointer">{{c.name}} · {{c.n}}</button>
+      </sc-for>
+      <span style="display: flex; align-items: center; padding: 0 14px; border-radius: 12px; border: 1px dashed #b6b0a1; color: #4b463e">+ New set</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; font-size: 13px">
+      <sc-for list="{{facets}}" as="f" hint-placeholder-count="4">
+        <div style="background: #f3eee3; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #4b463e">{{f.name}}</span><span style="line-height: 22px">{{f.vals}}</span></div>
+      </sc-for>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+      <sc-for list="{{setCards}}" as="s" hint-placeholder-count="4">
+        <button onClick="{{s.pickClose}}" style="text-align: left; font: inherit; color: #2d2b27; background: #f3eee3; border: 1px solid #eae3d4; border-radius: 12px; padding: 12px; cursor: pointer"><b style="display: block">{{s.name}}</b><span style="font-size: 12px; color: #4b463e">{{s.line}}</span></button>
+      </sc-for>
+    </div>
+  </div>
+</sc-if>
+</sc-if>
+
+<!-- ===================== DESIGN ===================== -->
+<sc-if value="{{isDesign}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+  <div style="height: 52px; flex: none; display: flex; align-items: center; gap: 10px">
+    <div style="display: flex; background: #efebe2; border-radius: 12px; padding: 4px">
+      <button onClick="{{goPlay}}" style="height: 44px; padding: 0 18px; border: 0; border-radius: 9px; background: transparent; color: #4b463e; font: inherit; font-size: 14px; cursor: pointer">Play</button>
+      <button onClick="{{goDesign}}" style="height: 44px; padding: 0 18px; border: 0; border-radius: 9px; background: #2d2b27; color: #fcfbf7; font: inherit; font-size: 14px; font-weight: 600">Design</button>
+    </div>
+    <b style="font-size: 18px; margin-left: 6px">{{cur.name}}</b>
+    <sc-if value="{{edited}}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; color: #9a5c18">· edited</span></sc-if>
+    <span style="flex: 1"></span>
+    <div style="display: flex; background: #efebe2; border-radius: 12px; padding: 4px">
+      <button onClick="{{sideA}}" style="width: 48px; height: 40px; border: 0; border-radius: 9px; background: {{abA}}; font: inherit; font-weight: 600; color: #2d2b27; cursor: pointer">A</button>
+      <button onClick="{{sideB}}" style="width: 48px; height: 40px; border: 0; border-radius: 9px; background: {{abB}}; font: inherit; font-weight: 600; color: #2d2b27; cursor: pointer">B</button>
+    </div>
+    <button onClick="{{undo}}" style="height: 44px; padding: 0 14px; border: 1px solid #ddd6ca; border-radius: 10px; background: #fcfbf7; font: inherit; font-size: 14px; color: #2d2b27; opacity: {{undoOp}}; cursor: pointer">Undo{{undoCount}}</button>
+    <button onClick="{{snap}}" style="height: 44px; padding: 0 14px; border: 1px solid #ddd6ca; border-radius: 10px; background: #fcfbf7; font: inherit; font-size: 14px; color: #2d2b27; cursor: pointer">Snapshot{{snapCount}}</button>
+    <button style="height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: #2d2b27; color: #fcfbf7; font: inherit; font-size: 14px; font-weight: 600">Save</button>
+  </div>
+
+  <div style="flex: 1; min-height: 0; display: flex; gap: 12px">
+    <div style="width: 168px; flex: none; display: flex; flex-direction: column; gap: 6px">
+      <sc-for list="{{sections}}" as="s" hint-placeholder-count="7">
+        <button onClick="{{s.pick}}" style="height: 52px; text-align: left; padding: 0 14px; border: 1px solid {{s.bd}}; background: {{s.bg}}; color: {{s.fg}}; border-radius: 12px; font: inherit; font-size: 14px; font-weight: {{s.fw}}; cursor: pointer">{{s.name}}</button>
+      </sc-for>
+    </div>
+
+    <div style="flex: 1; min-width: 0; background: #fcfbf7; border: 1px solid #eae3d4; border-radius: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; overflow: auto">
+      <sc-if value="{{secSource}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+          <b style="font-size: 17px">{{cur.source}}</b>
+          <sc-if value="{{isReed}}" hint-placeholder-val="{{ true }}">
+            <div style="display: flex; background: #efebe2; border-radius: 10px; padding: 3px">
+              <sc-for list="{{models}}" as="m" hint-placeholder-count="2">
+                <button onClick="{{m.pick}}" style="height: 38px; padding: 0 12px; border: 0; border-radius: 8px; background: {{m.bg}}; color: #2d2b27; font: inherit; font-size: 13px; font-weight: {{m.fw}}; cursor: pointer">{{m.name}}</button>
+              </sc-for>
+            </div>
+          </sc-if>
+          <span style="flex: 1"></span>
+          <span style="font-size: 13px; color: #4b463e">Main · Groups ›</span>
+        </div>
+        <sc-if value="{{modelNoteOn}}" hint-placeholder-val="{{ false }}">
+          <div style="background: #f3eee3; border-radius: 10px; padding: 8px 12px; font-size: 12px; line-height: 18px; color: #4b463e">{{modelNote}}</div>
+        </sc-if>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+          <sc-for list="{{srcCtl}}" as="c" hint-placeholder-count="8">
+            <div style="background: #f3eee3; border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px">
+              <button aria-label="Less {{c.n}}" onClick="{{c.dn}}" style="width: 44px; height: 44px; border: 1px solid #ddd6ca; border-radius: 10px; background: #fcfbf7; font-size: 18px; color: #2d2b27; cursor: pointer">−</button>
+              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px">
+                <span style="display: flex"><b style="font-size: 14px">{{c.n}}</b><span style="flex: 1"></span><span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #4b463e">{{c.vtxt}}</span></span>
+                <span style="display: block; height: 8px; border-radius: 4px; background: #e4ddcf; position: relative"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{c.pct}}%; background: {{c.fill}}; border-radius: 4px"></span></span>
+                <span style="display: flex; justify-content: space-between; font-size: 11px; color: #4b463e"><span>{{c.lo}}</span><span>{{c.hi}}</span></span>
+              </span>
+              <button aria-label="More {{c.n}}" onClick="{{c.up}}" style="width: 44px; height: 44px; border: 1px solid #ddd6ca; border-radius: 10px; background: #fcfbf7; font-size: 18px; color: #2d2b27; cursor: pointer">+</button>
+            </div>
+          </sc-for>
+        </div>
+        <div style="font-size: 12px; color: #4b463e">Hold a note and step a value: each step can be undone, and A/B keeps two versions to switch between while playing.</div>
+      </sc-if>
+
+      <sc-if value="{{secPlayedBy}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; align-items: center; gap: 10px"><b style="font-size: 17px">Played by {{cur.playedBy}}</b><span style="font-size: 13px; color: #4b463e">{{set.input}}</span></div>
+        <sc-if value="{{isMono}}" hint-placeholder-val="{{ true }}">
+          <div style="background: #dde8f4; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+            <div style="display: flex; align-items: center; gap: 8px"><b style="font-size: 14px">Flue</b><span style="font-size: 12px; color: #1f3b5c">connected · its settings, shown here, change Flue itself</span></div>
+            <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; font-size: 13px">
+              <span style="background: #fcfbf7; border-radius: 8px; padding: 8px 10px">Breath curve <b>0.60</b></span>
+              <span style="background: #fcfbf7; border-radius: 8px; padding: 8px 10px">Deadzone <b>3%</b></span>
+              <span style="background: #fcfbf7; border-radius: 8px; padding: 8px 10px">Ceiling <b>0.92</b></span>
+              <span style="background: #fcfbf7; border-radius: 8px; padding: 8px 10px">Smoothing <b>12 ms</b></span>
+              <span style="background: #fcfbf7; border-radius: 8px; padding: 8px 10px">Key delay <b>30 ms</b></span>
+              <span style="background: #fcfbf7; border-radius: 8px; padding: 8px 10px">Bite bend <b>±1.3 st</b></span>
+            </div>
+          </div>
+          <div style="background: #f3eee3; border-radius: 12px; padding: 10px 14px; font-size: 13px; color: #4b463e">Vane's own breath curve stands aside while Flue shapes upstream. Without Flue, the same six words appear here as Vane's settings.</div>
+        </sc-if>
+        <sc-if value="{{isMpe}}" hint-placeholder-val="{{ false }}">
+          <div style="background: #f4e3cf; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 19px">
+            <b style="font-size: 14px">Per-note expression (MPE)</b>
+            <span>Each note gets its own voice and its own reed. <b>Pressure</b> blows that reed (it is that note's breath), <b>slide</b> moves that note's Mouth, and <b>bend</b> is that note's own pitch, added to the zone's master bend.</span>
+            <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+              <span style="background: #fcfbf7; border-radius: 8px; padding: 8px 10px">Pressure → <b>breath</b>, curve 0.50</span>
+              <span style="background: #fcfbf7; border-radius: 8px; padding: 8px 10px">Slide → <b>Mouth</b> +0.40</span>
+              <span style="background: #fcfbf7; border-radius: 8px; padding: 8px 10px">Note bend <b>±48 st</b>, master ±2</span>
+            </div>
+          </div>
+        </sc-if>
+        <svg role="img" aria-label="Breath and bend over the last eight seconds" width="560" height="90" viewBox="0 0 520 70" preserveAspectRatio="none" style="display: block; width: 100%; height: 90px; background: #f3eee3; border-radius: 12px">
+          <polyline points="{{breathPts}}" fill="none" stroke="#4b86c7" stroke-width="2.5"></polyline>
+          <polyline points="{{bendPts}}" fill="none" stroke="#c39529" stroke-width="1.5"></polyline>
+        </svg>
+      </sc-if>
+
+      <sc-if value="{{secTuning}}" hint-placeholder-val="{{ false }}">
+        <b style="font-size: 17px">Tuning of this Sound</b>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 14px">
+          <div style="background: #f3eee3; border-radius: 12px; padding: 12px 14px"><span style="display: block; font-size: 12px; color: #4b463e">Scale</span><b>{{cur.tuning}}</b></div>
+          <div style="background: #f3eee3; border-radius: 12px; padding: 12px 14px"><span style="display: block; font-size: 12px; color: #4b463e">When an MTS-ESP master is present</span><b>Use this Sound's tuning</b> · or follow the master</div>
+          <div style="background: #f3eee3; border-radius: 12px; padding: 12px 14px"><span style="display: block; font-size: 12px; color: #4b463e">Chord intervals</span><b>{{cur.chords}}</b></div>
+          <div style="background: #f3eee3; border-radius: 12px; padding: 12px 14px"><span style="display: block; font-size: 12px; color: #4b463e">Pitch bend</span><b>{{cur.bend}}</b></div>
+        </div>
+        <div style="font-size: 12px; color: #4b463e">In Play, the range strip marks this scale's notes, and each sounding note shows its offset in cents.</div>
+      </sc-if>
+
+      <sc-if value="{{secOther}}" hint-placeholder-val="{{ false }}">
+        <b style="font-size: 17px">{{otherTitle}}</b>
+        <sc-for list="{{otherRows}}" as="r" hint-placeholder-count="4">
+          <div style="display: flex; align-items: center; gap: 12px; background: #f3eee3; border-radius: 12px; padding: 12px 14px; font-size: 14px"><b style="width: 200px">{{r.n}}</b><span style="flex: 1; color: #4b463e">{{r.v}}</span></div>
+        </sc-for>
+      </sc-if>
+    </div>
+
+    <div style="width: 290px; flex: none; background: #f3eee3; border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+      <span style="font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 600; color: #4b463e">Listen · last 8 s</span>
+      <svg role="img" aria-label="Breath over the last eight seconds" width="262" height="70" viewBox="0 0 520 70" preserveAspectRatio="none" style="display: block; width: 100%; height: 70px; background: #fcfbf7; border-radius: 10px">
+        <polyline points="{{breathPts}}" fill="none" stroke="#4b86c7" stroke-width="3"></polyline>
+      </svg>
+      <div style="display: flex; justify-content: space-between; font-size: 13px"><span>Sounding <b>{{note.name}}</b></span><span style="font-family: 'JetBrains Mono', monospace; color: #4b463e">{{note.cents}}</span></div>
+      <button onClick="{{toggleMoved}}" style="height: 48px; border: 0; border-radius: 12px; background: #2d2b27; color: #fcfbf7; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer">What moved?</button>
+      <sc-if value="{{showMoved}}" hint-placeholder-val="{{ false }}">
+        <div style="font-size: 13px; line-height: 19px"><b>Last 8 s, ranked</b> <span style="color: #4b463e">(example)</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 17px">
+          <span style="background: #fcfbf7; border-radius: 8px; padding: 7px 9px"><b>Breath</b> 0.30 to 0.88, touched Flue's ceiling</span>
+          <span style="background: #fcfbf7; border-radius: 8px; padding: 7px 9px"><b>Vibrato</b> moved by breath, up to 0.44</span>
+          <span style="background: #fcfbf7; border-radius: 8px; padding: 7px 9px"><b>Model</b> left its first register at B♭6</span>
+          <span style="background: #fcfbf7; border-radius: 8px; padding: 7px 9px"><b>Mouth</b> {{moveMouth}} after your last step</span>
+        </div>
+      </sc-if>
+      <sc-if value="{{hideMoved}}" hint-placeholder-val="{{ true }}">
+        <div style="font-size: 12px; line-height: 18px; color: #4b463e">When the sound changes by itself, press What moved? to see which values changed in the last seconds, ranked by how much.</div>
+      </sc-if>
+    </div>
+  </div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1180,"height":820}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    var woodA = { air: 0.20, mouth: 0.50, emb: 0.40, resp: 0.57, body: 0.50, bloom: 0.45, chiff: 0.10, vib: 0.00 };
+    var digiA = { morph: 0.30, pw: 0.50, fold: 0.20, inharm: 0.00, noise: 0.05, width: 0.70 };
+    var copy = function (o) { var r = {}; for (var k in o) r[k] = o[k]; return r; };
+    var woodB = copy(woodA); woodB.mouth = 0.72; woodB.chiff = 0.30;
+    var digiB = copy(digiA); digiB.fold = 0.45;
+    this.state = {
+      mode: 'play', set: 0, cur: 0, t: 0, hist: [], bhist: [], vhist: [[], [], [], []], sheet: '', takes: [], section: 'source', side: 'A',
+      vals: {
+        A: { wood: woodA, talk: copy(woodA), digi: digiA, voice: copy(woodA), choir: copy(woodA), glass: copy(digiA) },
+        B: { wood: woodB, talk: copy(woodB), digi: digiB, voice: copy(woodB), choir: copy(woodB), glass: copy(digiB) }
+      },
+      model: {}, undo: [], snaps: 0, edited: false, moved: false, lastKey: ''
+    };
+  }
+  componentDidMount() { var self = this; this.timer = setInterval(function () { self.tick(); }, 100); }
+  componentWillUnmount() { clearInterval(this.timer); }
+  all() { if (!this.S) this.S = Component.sounds(); return this.S; }
+  sets() { return Component.setsDef(); }
+  sound() { return this.all()[this.state.cur]; }
+  sample(t) {
+    var s = this.sound();
+    if (s.mpe) {
+      var CH = [[61, 65, 68], [63, 66, 70, 73], [58, 65, 70]];
+      var ci = Math.floor(t / 3) % 3, ph = (t % 3) / 3;
+      var voices = CH[ci].map(function (n, i) {
+        var env = Math.max(0, Math.sin(Math.PI * Math.min(1, ph * 1.15)));
+        return { note: n, bend: 0.12 * Math.sin(t * 5 + i * 1.7) + (i === 0 && ph > 0.6 ? (ph - 0.6) * 2.5 : 0),
+          slide: 0.4 + 0.3 * Math.sin(t * 0.8 + i), press: Math.min(1, env * (0.55 + 0.15 * i) + 0.05 * Math.sin(t * 6 + i)) };
+      });
+      var mx = 0; voices.forEach(function (v) { if (v.press > mx) mx = v.press; });
+      return { mpe: true, voices: voices, breath: mx, bend: 0, slide: voices[0].slide, note: voices[0].note };
+    }
+    var N = [[0, 0.9, 61], [0.9, 0.5, 63], [1.4, 0.6, 65], [2.0, 0.8, 68], [2.8, 0.5, 70], [3.3, 0.7, 73], [4.0, 0.6, 77], [4.6, 0.7, 80], [5.3, 0.5, 85], [5.8, 0.6, 89], [6.4, 0.6, 92], [7.0, 0.6, 94]];
+    var on = t < 7.6;
+    var breath = on ? Math.max(0, Math.min(0.92, 0.32 + 0.4 * Math.sin(Math.PI * t / 7.6) + 0.07 * Math.sin(t * 7))) : Math.max(0, 0.3 - (t - 7.6) * 0.6);
+    var bend = s.bendOn && on ? 0.25 * Math.sin(t * 5.3) : 0;
+    var slide = 0.35 + 0.25 * Math.sin(t * 0.9);
+    var note = null;
+    for (var i = 0; i < N.length; i++) { if (t >= N[i][0] && t < N[i][0] + N[i][1]) note = N[i][2]; }
+    return { mpe: false, voices: [], breath: breath, bend: bend, slide: slide, note: note };
+  }
+  tick() {
+    var t = (this.state.t + 0.1) % 9;
+    var smp = this.sample(t);
+    var cap = function (a, x) { a = a.concat([x]); return a.length > 80 ? a.slice(a.length - 80) : a; };
+    var vh = this.state.vhist.map(function (a, i) { return cap(a, smp.voices[i] ? smp.voices[i].press : 0); });
+    this.setState({ t: t, hist: cap(this.state.hist, smp.breath), bhist: cap(this.state.bhist, smp.bend), vhist: vh });
+  }
+  renderVals() {
+    var self = this, st = this.state, S = this.all(), s = this.sound(), SETS = this.sets(), set = SETS[st.set];
+    var smp = this.sample(st.t);
+    var C = { breath: '#4b86c7', slide: '#a35bbf', bend: '#c39529', press: '#d28330', notes: '#2d9d8a', vel: '#7a4cff' };
+    var INK = { Breath: '#1f4b78', Slide: '#6d3a82', Pressure: '#7a3f0e' };
+    var VC = ['#4b86c7', '#d28330', '#2d9d8a', '#a35bbf'];
+    var v = st.vals[st.side][s.id];
+    var play = st.mode === 'play';
+    var NAMES = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
+    var DEV = { 0: 0, 2: 3.9, 4: -13.7, 5: -2.0, 7: 2.0, 9: -15.6, 11: -11.7 };
+    var nm = function (m) { return NAMES[m % 12] + (Math.floor(m / 12) - 1); };
+    var devOf = function (m) { return s.ji ? (DEV[(m % 12 - 1 + 12) % 12] || 0) : 0; };
+    var sg = function (x, d) { return (x >= 0 ? '+' : '') + x.toFixed(d); };
+
+    // live controls: mono shows one value; MPE shows the spread across voices
+    var liveCtl = s.live.map(function (c) {
+      var base = v[c.key] != null ? v[c.key] : 0.5;
+      var srcVal = function (vo) { return c.src === 'Breath' ? smp.breath : c.src === 'Slide' ? (vo ? vo.slide : smp.slide) : c.src === 'Pressure' ? (vo ? vo.press : 0) : 0; };
+      var col = c.src === 'Slide' ? C.slide : c.src === 'Pressure' ? C.press : C.breath;
+      if (smp.mpe && c.perVoice) {
+        var vals = smp.voices.map(function (vo) { return Math.max(0, Math.min(1, base + srcVal(vo) * c.amt)); });
+        var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+        return { n: c.n, vtxt: lo.toFixed(2) + '–' + hi.toFixed(2), l: Math.round(lo * 100), w: Math.max(2, Math.round((hi - lo) * 100)), fill: col,
+          ring: col, srcColor: INK[c.src] || '#2d2b27', srcTxt: 'per voice, from ' + c.src.toLowerCase() };
+      }
+      var mod = c.src ? srcVal(null) * c.amt : 0;
+      var val = Math.max(0, Math.min(1, base + mod));
+      var active = !!c.src && mod > 0.02;
+      return { n: c.n, vtxt: val.toFixed(2), l: 0, w: Math.round(val * 100), fill: active ? col : '#8b8678',
+        ring: active ? col : '#eae3d4', srcColor: active ? (INK[c.src] || '#2d2b27') : '#4b463e',
+        srcTxt: c.src ? (active ? 'moved by ' + c.src + ' now' : 'routed from ' + c.src) : 'set in the Sound' };
+    });
+
+    var lights = [
+      { name: 'Notes', color: C.notes, on: smp.note != null }, { name: 'Breath', color: C.breath, on: !smp.mpe && smp.breath > 0.05 },
+      { name: 'Bend', color: C.bend, on: s.bendOn }, { name: 'Slide', color: C.slide, on: true }, { name: 'Pressure', color: C.press, on: smp.mpe }
+    ].map(function (l) { return { name: l.name, color: l.color, bg: l.on ? l.color : 'transparent' }; });
+
+    var pts = function (arr, f) { return arr.map(function (x, i) { return (i * 6.5).toFixed(1) + ',' + f(x).toFixed(1); }).join(' '); };
+    var breathPts = pts(st.hist, function (x) { return 66 - x * 62; });
+    var bendPts = pts(st.bhist, function (x) { return 35 - x * 60; });
+    var vLines = smp.voices.map(function (vo, i) { return { c: VC[i], pts: pts(st.vhist[i], function (x) { return 66 - x * 62; }) }; });
+    var vRows = smp.voices.map(function (vo, i) {
+      var cents = devOf(vo.note) + vo.bend * 100;
+      return { c: VC[i], name: nm(vo.note), bendL: Math.max(0, Math.min(100, 50 + vo.bend * 40)).toFixed(1), bendTxt: sg(Math.round(cents), 0) + ' c',
+        slide: Math.round(vo.slide * 100), press: Math.round(vo.press * 100) };
+    });
+
+    var streams = [
+      { n: 'Bend', c: C.bend, l: 50 + Math.min(0, smp.bend) * 100, w: Math.abs(smp.bend) * 100 + 1, op: s.bendOn ? 1 : 0.4 },
+      { n: 'Slide', c: C.slide, l: 0, w: smp.slide * 100, op: 1 },
+      { n: 'Pressure', c: C.press, l: 0, w: 0, op: 0.4 },
+      { n: 'Velocity', c: C.vel, l: 0, w: 62, op: 1 }
+    ];
+
+    var note = { name: '—', cents: 'rest' };
+    if (smp.mpe) note = { name: smp.voices.map(function (vo) { return nm(vo.note); }).join(' '), cents: smp.voices.length + ' voices' };
+    else if (smp.note != null) {
+      var dev = devOf(smp.note);
+      note = { name: nm(smp.note), cents: (s.ji ? 'just ' + sg(dev, 1) + ' c' : '12-TET') + (s.bendOn ? ' · bend ' + sg(Math.round(smp.bend * 100), 0) + ' c' : '') };
+    }
+
+    var lo = 30, hi = 99, span = hi - lo + 1;
+    var sounding = smp.mpe ? smp.voices.map(function (vo) { return vo.note; }) : (smp.note != null ? [smp.note] : []);
+    var cells = [];
+    for (var m = lo; m <= hi; m++) {
+      var inScale = s.ji ? DEV[(m % 12 - 1 + 12) % 12] != null : true;
+      var edge = s.range && (m < s.range[0] + 5 || m > s.range[1] - 5);
+      var isNow = sounding.indexOf(m) >= 0;
+      cells.push({ label: nm(m), bg: isNow ? '#9fbfe0' : edge ? (inScale ? '#e0b98a' : '#f4e3cf') : (inScale ? '#cfc8ba' : '#efebe2') });
+    }
+    var marks = smp.mpe
+      ? smp.voices.map(function (vo, i) { return { c: VC[i], l: ((vo.note + vo.bend - lo + 0.5) / span * 100).toFixed(2) }; })
+      : (smp.note != null ? [{ c: '#2d2b27', l: ((smp.note + smp.bend - lo + 0.5) / span * 100).toFixed(2) }] : []);
+    var octLabels = [];
+    for (var o = 36; o <= 96; o += 12) octLabels.push({ t: 'C' + (o / 12 - 1), l: ((o - lo) / span * 100).toFixed(1) });
+    var topNote = sounding.length ? Math.max.apply(null, sounding) : null;
+    var nearLimit = !!(s.range && topNote != null && topNote > s.range[1] - 5);
+
+    var members = set.sounds;
+    var diffOf = function (o) {
+      if (o.id === s.id) return 'playing now';
+      var d = [];
+      if (o.source !== s.source) d.push(o.source);
+      if (o.tuning !== s.tuning) d.push(o.tuningShort);
+      if (o.bendOn !== s.bendOn) d.push(o.bendOn ? 'bend on' : 'bend off');
+      if (o.playedBy !== s.playedBy) d.push('by ' + o.playedBy);
+      return d.length ? 'changes: ' + d.join(', ') : 'same setup';
+    };
+    var setCards = members.map(function (idx) {
+      var o = S[idx], on = idx === st.cur;
+      return { pc: o.pc, name: o.name, line: o.source + ' · ' + o.tuningShort + (o.mpe ? ' · MPE' : ''), diff: diffOf(o),
+        bg: on ? '#fcfbf7' : '#f3eee3', bd: on ? '#2d2b27' : '#eae3d4',
+        pick: function () { self.setState({ cur: idx }); },
+        pickClose: function () { self.setState({ cur: idx, sheet: '' }); } };
+    });
+    var setChips = SETS.map(function (x, i) {
+      var on = i === st.set;
+      return { name: x.name, n: String(x.sounds.length), bg: on ? '#2d2b27' : '#fcfbf7', fg: on ? '#fcfbf7' : '#2d2b27', bd: on ? '#2d2b27' : '#ddd6ca',
+        pick: function () { self.setState({ set: i, cur: x.sounds[0] }); } };
+    });
+    var pos = members.indexOf(st.cur);
+
+    var takes = st.takes.map(function (t) {
+      return { label: t.label, sound: t.sound, tuning: t.tuning, len: t.len,
+        open: function () { self.setState({ mode: 'design', cur: t.cur, set: t.set, sheet: '', section: 'source' }); } };
+    }).reverse();
+
+    // design
+    var setVal = function (key, nv) {
+      var vals = JSON.parse(JSON.stringify(st.vals));
+      var prev = vals[st.side][s.id][key];
+      vals[st.side][s.id][key] = Math.max(0, Math.min(1, Math.round(nv * 100) / 100));
+      self.setState({ vals: vals, undo: st.undo.concat([{ side: st.side, sid: s.id, key: key, prev: prev }]), edited: true, lastKey: key });
+    };
+    var model = st.model[s.id] || (s.source === 'WindCore' ? 'WindCore' : '');
+    var unused = model === 'Frankensax' ? ['bloom'] : [];
+    var srcCtl = s.ctl.filter(function (c) { return unused.indexOf(c.key) < 0; }).map(function (c) {
+      var val = v[c.key];
+      return { n: c.n, lo: c.lo, hi: c.hi, vtxt: val.toFixed(2), pct: Math.round(val * 100), fill: c.key === st.lastKey ? '#4b86c7' : '#8b8678',
+        dn: function () { setVal(c.key, val - 0.05); }, up: function () { setVal(c.key, val + 0.05); } };
+    });
+    var models = ['WindCore', 'Frankensax'].map(function (nmd) {
+      var on = nmd === model;
+      return { name: nmd + (nmd === 'Frankensax' ? ' (this build)' : ''), bg: on ? '#fcfbf7' : 'transparent', fw: on ? 600 : 400,
+        pick: function () { var mm = {}; for (var k in st.model) mm[k] = st.model[k]; mm[s.id] = nmd; self.setState({ model: mm }); } };
+    });
+    var secs = [['playedby', 'Played by'], ['source', 'Source'], ['shape', 'Shape'], ['space', 'Space'], ['movement', 'Movement'], ['playing', 'Playing'], ['tuning', 'Tuning']];
+    var sections = secs.map(function (x) {
+      var on = x[0] === st.section;
+      return { name: x[1], bg: on ? '#2d2b27' : '#fcfbf7', fg: on ? '#fcfbf7' : '#2d2b27', bd: on ? '#2d2b27' : '#ddd6ca', fw: on ? 600 : 400,
+        pick: function () { self.setState({ section: x[0] }); } };
+    });
+    var OTHER = {
+      shape: ['Shape', [['Filter', 'low-pass, 1.2 kHz, resonance 0.30'], ['Vowel filter', 'off'], ['Attack sample', s.source === 'WindCore' ? 'reed click 3, gain 0.40, through the pitch resonator' : 'none']]],
+      space: ['Space', [['Room', s.space], ['Reverb (later)', 'a woody reverb beside the Room']]],
+      movement: ['Movement · this Sound’s routes', s.mpe ? [['Pressure → breath', 'per voice'], ['Slide → Mouth', '+0.40, per voice'], ['Note bend → pitch', 'per voice, plus the master channel']] : s.source === 'WindCore' ? [['Breath → Vibrato', '+0.50'], ['Slide → Mouth', '+0.30'], ['Breath → Filter cutoff', '+0.25'], ['Each control', 'shows its routes as rings, and a destination its sum']] : [['Breath → Morph', '+0.50'], ['Breath → Cutoff', '+0.40'], ['Breath → Level', '+1.00']]],
+      playing: ['Playing', s.mpe ? [['Poly', 'one voice per note, up to 8; each reed is its own instrument'], ['Portamento', 'off'], ['Note bend range', '±48 st, from the controller’s MPE setup']] : [['Mono', 'legato always; a new attack needs a tongued start'], ['Portamento', '0 ms'], ['Chords', 'off · intervals from the tuning when on']]]
+    };
+    var other = OTHER[st.section] || ['', []];
+    var reedish = s.source === 'WindCore';
+
+    return {
+      isPlay: play, isDesign: !play, isMono: !smp.mpe, isMpe: smp.mpe, set: { name: set.name, input: set.input },
+      cur: { name: s.name, pc: s.pc, source: s.source, sourceLine: (reedish ? (model || 'WindCore') : s.source) + ' · ' + s.model + (s.mpe ? ' · poly, per-note expression' : ''),
+        tuning: s.tuning, bend: s.bend, space: s.space, playedBy: s.playedBy, needsAudio: !!s.needsAudio, chords: s.chords },
+      lights: lights, liveCtl: liveCtl, breathPts: breathPts, bendPts: bendPts, ceilY: (66 - 0.92 * 62).toFixed(1), streams: streams,
+      vl0: vLines[0] ? vLines[0].pts : '', vl1: vLines[1] ? vLines[1].pts : '', vl2: vLines[2] ? vLines[2].pts : '', vl3: vLines[3] ? vLines[3].pts : '', vRows: vRows, voiceCount: String(smp.voices.length) + ' of 8',
+      note: note, cells: cells, marks: marks, octLabels: octLabels, nearLimit: nearLimit,
+      rangeTxt: s.range ? 'this model speaks from ' + nm(s.range[0]) + ' to ' + nm(s.range[1]) : 'no model limit',
+      setCards: setCards, setChips: setChips, takes: takes, takeCount: String(st.takes.length), noTakes: st.takes.length === 0,
+      showTakes: st.sheet === 'takes', showSounds: st.sheet === 'sounds',
+      facets: [ { name: 'Played by', vals: 'Breath · Keys · MPE · Voice · CV' }, { name: 'Source', vals: 'WindCore · Wavetable · MiniSax' }, { name: 'Tuning', vals: 'Just · 12-TET · from MTS-ESP' }, { name: 'Character', vals: 'Dark · Bright · Breathy · Clean' } ],
+      goPlay: function () { self.setState({ mode: 'play' }); }, goDesign: function () { self.setState({ mode: 'design', sheet: '' }); },
+      prevSound: function () { self.setState({ cur: members[(pos + members.length - 1) % members.length] }); },
+      nextSound: function () { self.setState({ cur: members[(pos + 1) % members.length] }); },
+      keep: function () { var n = st.takes.length + 1; self.setState({ takes: st.takes.concat([{ label: 'Take ' + n, sound: s.name, tuning: s.tuningShort, len: '0:' + (10 + n * 3), cur: st.cur, set: st.set }]) }); },
+      openTakes: function () { self.setState({ sheet: 'takes' }); }, openSounds: function () { self.setState({ sheet: 'sounds' }); }, closeSheet: function () { self.setState({ sheet: '' }); },
+      edited: st.edited, abA: st.side === 'A' ? '#fcfbf7' : 'transparent', abB: st.side === 'B' ? '#fcfbf7' : 'transparent',
+      sideA: function () { self.setState({ side: 'A' }); }, sideB: function () { self.setState({ side: 'B' }); },
+      undo: function () {
+        if (!st.undo.length) return;
+        var u = st.undo[st.undo.length - 1], vals = JSON.parse(JSON.stringify(st.vals));
+        vals[u.side][u.sid][u.key] = u.prev;
+        self.setState({ vals: vals, undo: st.undo.slice(0, -1), edited: st.undo.length > 1 });
+      },
+      undoOp: st.undo.length ? 1 : 0.45, undoCount: st.undo.length ? ' · ' + st.undo.length : '',
+      snap: function () { self.setState({ snaps: st.snaps + 1 }); }, snapCount: st.snaps ? ' · ' + st.snaps : '',
+      sections: sections, srcCtl: srcCtl, models: models, isReed: reedish,
+      modelNoteOn: model === 'Frankensax',
+      modelNote: 'Frankensax shares WindCore’s controls. Each model lists the controls it uses; the others aren’t drawn and stay in Settings › Compatibility (in this mock: Bloom).',
+      secSource: !play && st.section === 'source', secPlayedBy: !play && st.section === 'playedby', secTuning: !play && st.section === 'tuning',
+      secOther: !play && !!OTHER[st.section], otherTitle: other[0], otherRows: other[1].map(function (r) { return { n: r[0], v: r[1] }; }),
+      showMoved: st.moved, hideMoved: !st.moved, toggleMoved: function () { self.setState({ moved: !st.moved }); },
+      moveMouth: (v.mouth != null ? v.mouth.toFixed(2) : '0.50')
+    };
+  }
+  static setsDef() { return [
+    { name: 'Sunday session', input: 'Diosynth → Flue → Vane', sounds: [0, 1, 2, 3] },
+    { name: 'Exquis session', input: 'Exquis, MPE (lower zone, 15 channels)', sounds: [4, 5] }
+  ]; }
+  static sounds() {
+    var WC = [ { n: 'Air', key: 'air', lo: 'clean', hi: 'breathy' }, { n: 'Mouth', key: 'mouth', lo: 'oo', hi: 'ee' }, { n: 'Embouchure', key: 'emb', lo: 'tight', hi: 'loose' }, { n: 'Response', key: 'resp', lo: 'even', hi: 'growing' }, { n: 'Body', key: 'body', lo: 'plain', hi: 'full' }, { n: 'Bloom', key: 'bloom', lo: 'instant', hi: 'slow' }, { n: 'Chiff', key: 'chiff', lo: 'clean', hi: 'breathy' }, { n: 'Vibrato', key: 'vib', lo: 'none', hi: 'wide' } ];
+    var WT = [ { n: 'Morph', key: 'morph', lo: 'sine', hi: 'saw' }, { n: 'Pulse width', key: 'pw', lo: 'square', hi: 'narrow' }, { n: 'Fold', key: 'fold', lo: 'clean', hi: 'folded' }, { n: 'Inharmonicity', key: 'inharm', lo: 'harmonic', hi: 'bell' }, { n: 'Noise', key: 'noise', lo: 'none', hi: 'noisy' }, { n: 'Unison width', key: 'width', lo: 'mono', hi: 'wide' } ];
+    return [
+      { id: 'wood', pc: 1, name: 'Generic woodwind', source: 'WindCore', model: 'generic woodwind', tuning: 'Just · D♭ major', tuningShort: 'Just D♭', bend: 'from bite, ±1.3 st', bendOn: true, ji: true, range: [30, 99], playedBy: 'breath', space: 'Room 20%', chords: 'just, from the played note',
+        live: [ { n: 'Mouth', key: 'mouth', src: 'Slide', amt: 0.3 }, { n: 'Air', key: 'air', src: 'Breath', amt: 0.3 }, { n: 'Vibrato', key: 'vib', src: 'Breath', amt: 0.5 }, { n: 'Bloom', key: 'bloom', src: '' } ], ctl: WC },
+      { id: 'digi', pc: 2, name: 'Digital lead', source: 'Wavetable', model: 'saw to square', tuning: '12-TET', tuningShort: '12-TET', bend: 'off', bendOn: false, ji: false, range: null, playedBy: 'breath', space: 'Room off', chords: 'equal-tempered',
+        live: [ { n: 'Morph', key: 'morph', src: 'Breath', amt: 0.5 }, { n: 'Fold', key: 'fold', src: '' }, { n: 'Noise', key: 'noise', src: 'Breath', amt: 0.2 }, { n: 'Unison width', key: 'width', src: '' } ], ctl: WT },
+      { id: 'talk', pc: 3, name: 'Talking horn', source: 'WindCore', model: 'generic woodwind', tuning: 'Just · D♭ major', tuningShort: 'Just D♭', bend: 'from bite, ±1.3 st', bendOn: true, ji: true, range: [30, 99], playedBy: 'breath', space: 'Room 20%', chords: 'just',
+        live: [ { n: 'Mouth', key: 'mouth', src: 'Breath', amt: 0.4 }, { n: 'Air', key: 'air', src: 'Breath', amt: 0.3 }, { n: 'Body', key: 'body', src: '' }, { n: 'Vibrato', key: 'vib', src: '' } ], ctl: WC },
+      { id: 'voice', pc: 4, name: 'Voice glide', source: 'WindCore', model: 'generic woodwind', tuning: '12-TET', tuningShort: '12-TET', bend: 'from the voice', bendOn: true, ji: false, range: [30, 99], playedBy: 'voice', needsAudio: true, space: 'Room 20%', chords: 'off',
+        live: [ { n: 'Mouth', key: 'mouth', src: '' }, { n: 'Air', key: 'air', src: 'Breath', amt: 0.3 }, { n: 'Chiff', key: 'chiff', src: '' }, { n: 'Body', key: 'body', src: '' } ], ctl: WC },
+      { id: 'choir', pc: 1, name: 'Reed choir', source: 'WindCore', model: 'a reed per note', tuning: 'Just · D♭ major', tuningShort: 'Just D♭', bend: 'per note, ±48 st', bendOn: true, ji: true, range: [30, 99], playedBy: 'touch (MPE)', mpe: true, space: 'Room 30%', chords: 'as played',
+        live: [ { n: 'Mouth', key: 'mouth', src: 'Slide', amt: 0.4, perVoice: true }, { n: 'Air', key: 'air', src: 'Pressure', amt: 0.3, perVoice: true }, { n: 'Body', key: 'body', src: '' }, { n: 'Vibrato', key: 'vib', src: '' } ], ctl: WC },
+      { id: 'glass', pc: 2, name: 'Glass keys', source: 'Wavetable', model: 'glass morph', tuning: '12-TET', tuningShort: '12-TET', bend: 'per note, ±48 st', bendOn: true, ji: false, range: null, playedBy: 'touch (MPE)', mpe: true, space: 'Room 40%', chords: 'as played',
+        live: [ { n: 'Morph', key: 'morph', src: 'Slide', amt: 0.5, perVoice: true }, { n: 'Noise', key: 'noise', src: 'Pressure', amt: 0.2, perVoice: true }, { n: 'Fold', key: 'fold', src: '' }, { n: 'Unison width', key: 'width', src: '' } ], ctl: WT }
+    ];
+  }
+}
+</script>
+</body>
+</html>
