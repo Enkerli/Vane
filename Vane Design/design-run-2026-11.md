@@ -112,6 +112,77 @@ Same UI on desktop (mouse) and iPad AUv3 (touch, small window, no hover or modif
 ASCII only. Vanilla JS and SVG, no build step for the panel. Parameter ids and choice indices are forever (old
 sessions must load), so reorganise the presentation, not the ids.
 
+## Since this brief was written (2026-11-29)
+
+### Pass 1, built in the panel
+Treat it as a baseline, not a constraint: keep what works, replace the rest.
+- **Sound source** is one choice at the top (Wavetable / MiniSax / WindCore). It maps onto `waveguideOn` + `waveguideModel`.
+- **Show only what acts:**
+  - the Oscillator is hidden while a reed sounds;
+  - Synthetic breath is hidden on the wavetable;
+  - Voice is hidden for MiniSax.
+- **Groups that depend on what is connected:**
+  - *Voice* is folded with "connect a voice to use" until a voice is heard or one of its controls is set;
+  - *Synthetic breath* folds with "standing aside" once breath arrives (mode Auto);
+  - a group the player opens or closes stays as they left it.
+- **New groups:** Voice, Synthetic breath, Unison and chords.
+- **Renamed:**
+  - Vowel filter;
+  - Voice vowel (to Vowel filter / to Mouth);
+  - Portamento (was Glide); Voice pitch *Follow* (was Glide);
+  - Unison mode (was Voice Mode);
+  - Attack sample (was Transient);
+  - Voice onset noise (adds to Chiff);
+  - Detune moved to Performance as *Fine tune*.
+- **Result:** 90 to 70 visible controls with WindCore.
+- **Still unsolved:** the WindCore group alone is 28 sliders, each with a paragraph of description. The Stage is an empty box until something plays.
+- Screenshots of this state: `current-2026-11-29/`. Desktop and iPad width, light and dark; Patch, Matrix, Presets and Stage.
+
+### How it is played now (observed in a Bitwig session, 2026-11-29)
+- **The Diosynth into Flue into Vane, one track per patch.**
+  - *Flue* is the breath and bite MIDI effect (github.com/Enkerli/Flue). It smooths breath to 14-bit CC2, drops the Dio's duplicate CC11, holds back fingering flubs (key delay 30 ms) and shapes the bite into pitch bend (±1.3 st, range 2).
+  - So some shaping Vane used to do now happens *before* Vane, and the panel should not make the player shape breath twice without knowing it.
+- **Raw input is messy:**
+  - about 30% of the notes in a phrase are under 40 ms (flubs);
+  - nearly every transition overlaps (legato).
+  - Vane shows none of this. The Stage could, or it could show what Flue did.
+- **One preset (Dio Smoothie) is used on both sources:** wavetable on one track, WindCore on another.
+- **Other rigs:**
+  - a Sylphyo (MPE-like, breath + slide);
+  - a Zefiro (7-bit breath, lip on/off);
+  - a voice on the audio input;
+  - an iPad AUv3;
+  - a Raspberry Pi, headless.
+
+### Things the design must leave room for
+- **The model list varies by build.** Private research builds add reed models beyond MiniSax and WindCore. The source chooser and the presets must accept N models, including one that is absent in another build: a preset that names a missing model falls back to WindCore and says so.
+- **Vane FX** (the same plugin as an effect) and audio routing need a visible state (see "No surface for routing" above).
+- **Flue, the Breath Router and Vane share one vocabulary** for breath shaping (curve, deadzone, ceiling, smoothing) and for bite bend. Names should match across them.
+
+## Scope and what we ask for (supersedes the list below where they differ)
+This is a **broad redesign**, not a tidy-up. It covers the whole app: the header, Stage, Patch, Matrix, Presets, the Rig modal, and how they relate. Please propose **options**:
+- **Two or three distinct directions**, for example:
+  - a signal-flow layout;
+  - a play-first layout (a performance surface with a few macro controls, and depth on demand);
+  - an input-first layout (what you play with decides what you see).
+  Each comes with its rationale and what it gives up.
+- **For each direction:**
+  - the information architecture;
+  - the Input surface;
+  - the Play / Character / Deep depths;
+  - names for the duplicated concepts;
+  - the preset front door;
+  - the host-parameter list;
+  - what the Stage shows when nothing plays.
+- **One direction carried further:** iPad first (touch, 44 pt targets, no hover), then desktop. Mockups buildable in the existing panel: vanilla JS + SVG, the `--vn-*` tokens, no build step.
+- **Open questions back to us**, where a choice depends on how it is played.
+
+Materials: this brief; `parameters-2026-11.md` (every parameter and its group); `current-2026-11-29/` (screenshots);
+`vane_ui_overhaul_spec.md` (spec v1); `claude-design-handoff/` (the June review: drag, steppers, touch,
+matrix rows, accessibility); `design_questions.md` (June; its file paths are out of date: the panel is
+`music-suite/apps/vane/index.html`, about 2700 lines); the live panel at
+https://enkerli.github.io/music-suite/apps/vane/ (the browser build, with simulated input).
+
 ## What we would like from the design run
 1. An information architecture for the Patch tab (or a replacement of it): sections, their order, what is shown
    at each depth.
