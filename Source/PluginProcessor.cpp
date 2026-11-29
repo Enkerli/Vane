@@ -130,7 +130,7 @@ VaneProcessor::VaneProcessor()
                 v->setWaveguideModel(apvts.getRawParameterValue("waveguideModel"));
                 v->setWindCore(&windCharacter);
                 v->setMasterBendRange(&masterBendRange);
-                v->setStandardChannels(&routeStdMask);
+                v->setStandardChannels(&routeStdMask, &hostMpe);
                 v->setVoiceParams(apvts.getRawParameterValue("voiceTongue"), apvts.getRawParameterValue("voiceChiff"), apvts.getRawParameterValue("voiceVowel"), apvts.getRawParameterValue("voiceBreath"), apvts.getRawParameterValue("voiceUpper"));
                 v->setGlideLUT(glideLUT.data());
                 v->setChordParams(apvts.getRawParameterValue("unisonMode"),
@@ -777,6 +777,14 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
                         || (routeModMask.load (std::memory_order_relaxed) & (1u << (ch - 1)));
         if (msg.isController()) {
             const int cc = msg.getControllerNumber();
+            // The host's MPE Configuration Message (RPN 6 on channel 1 or 16): from then on its member channels are
+            // MPE, whatever the rig says (SynthVoice::isStandardChannel). Zero members turns MPE off again.
+            if (chValid) {
+                if (cc == 101) rpnMsb[ch - 1] = (uint8_t) msg.getControllerValue();
+                else if (cc == 100) rpnLsb[ch - 1] = (uint8_t) msg.getControllerValue();
+                else if (cc == 6 && rpnMsb[ch - 1] == 0 && rpnLsb[ch - 1] == 6 && (ch == 1 || ch == 16))
+                    hostMpe.store (msg.getControllerValue() > 0, std::memory_order_relaxed);
+            }
             // 14-bit pairs (CC n + CC n+32) become one control at 14 bits; every
             // CC is still stored on its own number too (MIDI/Cc14.h).
             if (modOK) {

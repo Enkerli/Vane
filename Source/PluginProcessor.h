@@ -148,6 +148,10 @@ public:
     // Compiled by the UI from rig instances whose catalog entry is mpe:false.
     // Channel 1 is always standard (the MPE master channel), as before.
     std::atomic<uint16_t> routeStdMask   { 0x0001 };
+    // The host configured MPE (an MPE Configuration Message, RPN 6): its member channels are MPE (SynthVoice).
+    std::atomic<bool> hostMpe { false };
+    uint8_t rpnMsb[16] { 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127 };
+    uint8_t rpnLsb[16] { 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127 };
     void setMidiRouting (int notes, int mod, int standard = 0x0001) {
         routeNotesMask.store ((uint16_t) (notes & 0xFFFF), std::memory_order_relaxed);
         routeModMask  .store ((uint16_t) (mod   & 0xFFFF), std::memory_order_relaxed);
