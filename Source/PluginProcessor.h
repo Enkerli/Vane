@@ -124,6 +124,7 @@ public:
         std::atomic<float> pressure { 0.0f };   // 0..1  (MPE Z)
         std::atomic<float> slide    { 0.5f };   // 0..1  (CC74 / Y)
         std::atomic<float> bend     { 0.0f };   // -1..1 (X)
+        std::atomic<float> bendSemis{ 0.0f };   // the same bend in semitones
         std::atomic<float> velocity { 0.0f };   // 0..1
     };
     static constexpr int kNumVoices = 15;
