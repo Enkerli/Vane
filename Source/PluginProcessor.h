@@ -14,6 +14,7 @@
 #include "Modulation/ModMatrix.h"
 #include "MPE/TuningClient.h"
 #include "Preset/PresetManager.h"
+#include "Synth/ReedModel.h"
 #include "Preset/ChordConfigStore.h"
 #include "Profile/ProfileManager.h"
 
