@@ -178,9 +178,13 @@ public:
     void setMasterBendRange(const std::atomic<float>* range) noexcept { masterBendRangeSrc = range; }
     // Channels played by a standard (non-MPE) controller (the rig's mpe:false
     // instances). Their notes bend by nonMPEPBRange, not the MPE range.
-    void setStandardChannels(const std::atomic<uint16_t>* mask) noexcept { standardChannelsSrc = mask; }
+    // Once the host has configured MPE itself (an MPE Configuration Message), its member channels are MPE whatever
+    // the rig says: it has already turned the controller's bend into per-note bend at the MPE range (Bitwig does).
+    void setStandardChannels(const std::atomic<uint16_t>* mask, const std::atomic<bool>* hostMpe = nullptr) noexcept
+    { standardChannelsSrc = mask; hostMpeSrc = hostMpe; }
     bool isStandardChannel(int ch) const noexcept {
         if (ch <= 1) return true;
+        if (hostMpeSrc != nullptr && hostMpeSrc->load(std::memory_order_relaxed)) return false;
         return standardChannelsSrc != nullptr && ch <= 16
             && ((standardChannelsSrc->load(std::memory_order_relaxed) >> (ch - 1)) & 1u) != 0;
     }
@@ -493,6 +497,7 @@ private:
     std::atomic<float>*                           paramWgModel = nullptr;  // 0 MiniSax, 1 WindCore
     const std::atomic<float>*                     masterBendRangeSrc = nullptr;
     const std::atomic<uint16_t>*                  standardChannelsSrc = nullptr;
+    const std::atomic<bool>*                      hostMpeSrc = nullptr;
     std::atomic<float>*                           paramVoiceTongue = nullptr;
     std::atomic<float>*                           paramVoiceChiff  = nullptr;
     std::atomic<float>*                           paramVoiceVowel  = nullptr;

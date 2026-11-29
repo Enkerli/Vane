@@ -26,7 +26,7 @@
 #include <cstring>
 #include <cstdlib>
 
-struct Ev { double t; std::string kind; std::string id; double a = 0, b = 0; };
+struct Ev { double t; std::string kind; std::string id; double a = 0, b = 0, c = 0; };
 
 int main (int argc, char** argv)
 {
@@ -40,7 +40,9 @@ int main (int argc, char** argv)
     for (std::string line; std::getline (in, line);) {
         if (line.empty() || line[0] == '#') continue;
         std::istringstream ss (line); Ev e; ss >> e.t >> e.kind;
-        if (e.kind == "param" || e.kind == "set") ss >> e.id >> e.a; else ss >> e.a >> e.b;
+        if (e.kind == "param" || e.kind == "set") ss >> e.id >> e.a;
+        else if (e.kind == "raw") { std::string x, y, z; ss >> x >> y >> z; e.a = std::stoi (x, nullptr, 0); e.b = y.empty() ? 0 : std::stoi (y, nullptr, 0); e.c = z.empty() ? 0 : std::stoi (z, nullptr, 0); }
+        else ss >> e.a >> e.b;
         evs.push_back (e);
     }
     std::stable_sort (evs.begin(), evs.end(), [] (const Ev& x, const Ev& y) { return x.t < y.t; });
@@ -83,6 +85,8 @@ int main (int argc, char** argv)
             }
         return 0;
     }
+    // VANE_STD_MASK=0xFFFF: the rig's standard (non-MPE) channels, as the panel would send them (a Diosynth on "any").
+    if (const char* sm = std::getenv ("VANE_STD_MASK")) proc.setMidiRouting (0xFFFF, 0xFFFF, (int) std::strtol (sm, nullptr, 0));
     if (const char* sf = std::getenv ("VANE_STATE")) {
         juce::MemoryBlock mb;
         if (! juce::File (sf).loadFileAsData (mb)) { std::fprintf (stderr, "cannot read state %s\n", sf); return 1; }
@@ -128,6 +132,12 @@ int main (int argc, char** argv)
             else if (e.kind == "off") midi.addEvent (juce::MidiMessage::noteOff (1, (int) e.a), off);
             else if (e.kind == "cc") midi.addEvent (juce::MidiMessage::controllerEvent (1, (int) e.a, std::clamp ((int) e.b, 0, 127)), off);
             else if (e.kind == "at") midi.addEvent (juce::MidiMessage::channelPressureChange (1, std::clamp ((int) e.a, 0, 127)), off);
+            else if (e.kind == "raw") {   // "t raw status data1 [data2]": any channel message (decimal or 0x hex)
+                const int st = (int) e.a, d1 = (int) e.b, d2 = (int) e.c;
+                const int len = (st & 0xF0) == 0xC0 || (st & 0xF0) == 0xD0 ? 2 : 3;
+                midi.addEvent (juce::MidiMessage (st, d1, len == 3 ? d2 : 0), off);
+                (void) len;
+            }
             else if (e.kind == "pb") midi.addEvent (juce::MidiMessage::pitchWheel (1, std::clamp ((int) std::lround (8192 + e.a * 8191), 0, 16383)), off);
             else if (e.kind == "param" || e.kind == "set") {
                 if (auto* p = proc.apvts.getParameter (e.id))
