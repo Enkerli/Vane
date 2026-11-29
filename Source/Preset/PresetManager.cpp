@@ -1,4 +1,5 @@
 #include "PresetManager.h"
+#include "Synth/ReedModel.h"
 
 PresetManager::PresetManager(juce::AudioProcessorValueTreeState& a)
     : apvts(a)
@@ -26,6 +27,7 @@ void PresetManager::savePreset(const juce::String& name)
     // (The live state keeps wavetableData, so DAW projects stay self-contained.)
     auto state = apvts.copyState();
     state.removeProperty("wavetableData", nullptr);
+    vane::reedmodel::stampName(state);
 
     auto file = dir.getChildFile(name + fileExtension);
     auto xml  = state.createXml();
@@ -41,6 +43,7 @@ void PresetManager::loadPreset(const juce::String& name)
 
     auto xml = juce::XmlDocument::parse(file);
     if (xml && xml->hasTagName(apvts.state.getType())) {
+        vane::reedmodel::upgrade(*xml);
         apvts.replaceState(juce::ValueTree::fromXml(*xml));
         apvts.state.setProperty("presetName", name, nullptr);   // authoritative name
         currentPresetName = name;
@@ -64,6 +67,7 @@ bool PresetManager::importFromClipboard()
     auto xml = juce::XmlDocument::parse(text);
     if (!xml || !xml->hasTagName(apvts.state.getType())) return false;
 
+    vane::reedmodel::upgrade(*xml);
     apvts.replaceState(juce::ValueTree::fromXml(*xml));
     // Clear name: state is live in memory but not persisted to disk yet.
     // The editor shows "-- init --" until the user saves with a name.
@@ -73,7 +77,9 @@ bool PresetManager::importFromClipboard()
 
 void PresetManager::exportToClipboard()
 {
-    auto xml = apvts.copyState().createXml();
+    auto state = apvts.copyState();
+    vane::reedmodel::stampName(state);
+    auto xml = state.createXml();
     if (xml)
         juce::SystemClipboard::copyTextToClipboard(xml->toString());
 }

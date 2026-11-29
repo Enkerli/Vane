@@ -1025,6 +1025,7 @@ juce::AudioProcessorEditor* VaneProcessor::createEditor()
 void VaneProcessor::getStateInformation(juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
+    vane::reedmodel::stampName(state);
     // Routing-format version tag.  v2 = generic mod slots are the routing source
     // of truth.  Its absence on load marks a pre-slot preset to migrate.
     state.setProperty("routingV", 2, nullptr);
@@ -1091,6 +1092,7 @@ void VaneProcessor::setStateInformation(const void* data, int size)
     auto xml = getXmlFromBinary(data, size);
     if (!xml || !xml->hasTagName(apvts.state.getType())) return;
 
+    vane::reedmodel::upgrade(*xml);   // the saved model's name wins over its number
     apvts.replaceState(juce::ValueTree::fromXml(*xml));
 
     // Restore tuning source + internal tuning selection.
@@ -1731,7 +1733,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout VaneProcessor::createParamet
     // character controls (WindCore/README.md).
     layout.add(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"waveguideModel", 1}, "Waveguide Model",
-        juce::StringArray{"MiniSax", "WindCore"}, 1));   // WindCore unless a preset says otherwise
+        vane::reedmodel::names(), vane::reedmodel::WindCore));   // WindCore unless a preset says otherwise
     // A voice on the audio input articulates WindCore (docs/voice-input.md): Voice Tongue stops the
     // reed while the mouth is closed and re-attacks it at each consonant; Voice Onset Noise adds the
     // consonant's noise at those attacks (0 leaves the Chiff control as set).

@@ -302,13 +302,16 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
         .withEventListener ("panic",        [owner] (const Array<var>&) { owner->proc.panic(); })
         // Portable text export/import of the CURRENT patch (full APVTS state).
         .withEventListener ("requestExport", [owner] (const Array<var>&) {
-            const auto xml = owner->proc.apvts.copyState().toXmlString();
+            auto state = owner->proc.apvts.copyState();
+            vane::reedmodel::stampName (state);
+            const auto xml = state.toXmlString();
             owner->webView.emitEventIfBrowserIsVisible ("exportData", makeObj ({ { "text", xml } }));
         })
         .withEventListener ("importState", [owner] (const Array<var>& a) {
             if (a.isEmpty()) return;
             if (auto x = juce::parseXML (a[0]["text"].toString()))
                 if (x->hasTagName (owner->proc.apvts.state.getType())) {
+                    vane::reedmodel::upgrade (*x);
                     owner->proc.apvts.replaceState (juce::ValueTree::fromXml (*x));
                     juce::MessageManager::callAsync ([owner] { owner->sendInitialState(); });
                 }
@@ -557,6 +560,13 @@ static juce::String hzToNote (float hz)
 void WebVaneEditor::timerCallback()
 {
     if (! pageReady) return;
+    // a message left by a loaded state (a reed model this build does not have): show it once
+    if (proc.apvts.state.hasProperty (vane::reedmodel::noticeProperty))
+    {
+        const auto text = proc.apvts.state.getProperty (vane::reedmodel::noticeProperty).toString();
+        proc.apvts.state.removeProperty (vane::reedmodel::noticeProperty, nullptr);
+        webView.emitEventIfBrowserIsVisible ("loadNotice", makeObj ({ { "text", text } }));
+    }
     // Everything below is pure UI telemetry — and the snapshots are not free
     // (spectrum runs an FFT, wavetableDisplay walks the table, per-voice loops).
     // emitEventIfBrowserIsVisible already gates the *sends*, but the work to
@@ -921,6 +931,13 @@ void WebVaneEditor::sendPresetList()
 
 void WebVaneEditor::sendInitialState()
 {
+    // The reed models this build offers: the panel's Sound source chooser lists them.
+    if (auto* m = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter ("waveguideModel")))
+    {
+        juce::Array<juce::var> names;
+        for (const auto& n : m->choices) names.add (n);
+        webView.emitEventIfBrowserIsVisible ("reedModels", makeObj ({ { "names", juce::var (names) } }));
+    }
     for (auto& p : kParamMap) emitParam (p.apvts);
     sendSlotState();
     sendPresetList();
