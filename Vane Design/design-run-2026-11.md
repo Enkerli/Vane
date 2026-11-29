@@ -215,7 +215,7 @@ Treat it as a baseline, not a constraint: keep what works, replace the rest.
   - a Raspberry Pi, headless.
 
 ### Things the design must leave room for
-- **The model list varies by build.** Private research builds add reed models beyond MiniSax and WindCore. The source chooser and the presets must accept N models, including one that is absent in another build: a preset that names a missing model falls back to WindCore and says so.
+- **The model list varies by build** (see *More models* above): the source chooser and presets must take N models, and a preset naming a model this build lacks falls back to WindCore and says so.
 - **Vane FX** (the same plugin as an effect) and audio routing need a visible state (see "No surface for routing" above).
 - **Flue, the Breath Router and Vane share one vocabulary** for breath shaping (curve, deadzone, ceiling, smoothing) and for bite bend. Names should match across them.
 
