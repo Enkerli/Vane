@@ -13,6 +13,7 @@
 #include "Synth/TransientLibrary.h"
 #include "MiniSaxVoice.h"   // MiniSax waveguide engine (MiniSax/Source, no JUCE deps)
 #include "WindCharacter.h"  // WindCore reed/cone/mouth engine and its control layer (WindCore/, no JUCE deps)
+#include "Synth/ReedModel.h"
 
 // One MPE voice.  Signal path per sample:
 //   wavetable-morph oscillator (+ PD pulse-width, √2-FM inharmonicity, hard-sync)
@@ -177,6 +178,26 @@ public:
 
     /** Which reed/bore model waveguide mode uses: the waveguideModel choice (0 MiniSax, 1 WindCore). */
     void setWaveguideModel(std::atomic<float>* model) noexcept { paramWgModel = model; }
+    /** Extra reed models (ReedModelPack.h): for each waveguideModel index, the pack that plays it (null for
+        MiniSax and WindCore) and the model's index within that pack. Processor-owned, outlives the voices. */
+    static constexpr int kMaxModels = 16;
+    void setReedPacks(vane::reedpack::Pack* const* packForModel, const int* indexInPack, int numModels) noexcept {
+        for (int m = 0; m < kMaxModels; ++m) {
+            reedPack[(size_t) m] = m < numModels ? packForModel[m] : nullptr;
+            reedPackModel[(size_t) m] = m < numModels ? indexInPack[m] : -1;
+        }
+    }
+    /** The pack playing the selected model, when it may play now (else MiniSax stands in). */
+    vane::reedpack::Pack* packSelected() const noexcept {
+        if (paramWgModel == nullptr) return nullptr;
+        const int m = juce::roundToInt(paramWgModel->load());
+        if (m < 0 || m >= kMaxModels || reedPack[(size_t) m] == nullptr) return nullptr;
+        return reedPack[(size_t) m]->playable(reedPackModel[(size_t) m]) ? reedPack[(size_t) m] : nullptr;
+    }
+    int packModel() const noexcept {
+        const int m = paramWgModel ? juce::roundToInt(paramWgModel->load()) : -1;
+        return m >= 0 && m < kMaxModels ? reedPackModel[(size_t) m] : -1;
+    }
     /** WindCore model: one engine per unison slot in each voice, like MiniSax. `character` is the
         processor's control layer: its settings and calibration tables are shared by every engine,
         and it is only rewritten between blocks. */
@@ -214,7 +235,7 @@ public:
     }
     void setVoiceParams(std::atomic<float>* tongue, std::atomic<float>* chiff, std::atomic<float>* vowel, std::atomic<float>* breath, std::atomic<float>* upper) noexcept { paramVoiceUpper = upper; paramVoiceTongue = tongue; paramVoiceChiff = chiff; paramVoiceVowel = vowel; paramVoiceBreath = breath; }
     bool windSelected() const noexcept {
-        return windCharacter != nullptr && paramWgModel != nullptr && paramWgModel->load() > 0.5f;
+        return windCharacter != nullptr && paramWgModel != nullptr && vane::reedmodel::is (paramWgModel->load(), vane::reedmodel::WindCore);
     }
 
     void setWaveguideParams(std::atomic<float>* on,
@@ -533,6 +554,10 @@ private:
     std::atomic<float>*                           paramVoiceBreath = nullptr;
     std::atomic<float>*                           paramVoiceUpper  = nullptr;
     bool                                          voiceOpen = true;        // this block: the voice's mouth is open (or no voice tongue)
+    bool                                          voiceRetongue = false;   // extra reed models: close the gate for one control step
+    std::array<vane::reedpack::Pack*, kMaxModels> reedPack {};
+    std::array<int, kMaxModels>                   reedPackModel {};
+    void releasePacks() noexcept { vane::reedpack::Pack* last = nullptr; for (auto* p : reedPack) if (p && p != last) { p->release(this); last = p; } }
     std::atomic<SynthVoice*>* sharedWgVoice = nullptr;  // last waveguide-rendering voice (bore handoff)
     std::atomic<float>* paramWgOn         = nullptr;  // > 0.5 = waveguide replaces the oscillator
     std::atomic<float>* paramWgEmbouchure = nullptr;  // 0..1
