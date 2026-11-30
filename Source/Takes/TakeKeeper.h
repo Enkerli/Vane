@@ -6,8 +6,10 @@
 //   <Music>/Vane/Takes/<date time> <Sound>/   (iOS: <Documents>/Takes/...)
 //     take.mid         the MIDI as it arrived, as a type-0 file; it starts with a marker naming the Sound
 //     take.wav         Vane's output, 16-bit stereo, at the session's sample rate
-//     take.vanepreset  the Sound's full state (a preset: loads anywhere a preset does)
-//     take.json        what the take is: Sound, length, when, the files
+//     take.vanepreset  the Sound as the take starts (a preset: loads anywhere a preset does)
+//     sounds/          when the Sound changed during the take (another preset, or an edit): each one, as
+//                      "<nn> <m-ss> <Sound>.vanepreset", also marked in take.mid where it happened
+//     take.json        what the take is: Sound, length, when, the files, the Sounds and when they start
 //
 // "The last phrase" is everything since a note started after at least two seconds without notes, until the
 // last sound (plus a short tail), at most the buffer. Threads: the audio thread writes the rings; keep() runs
@@ -17,6 +19,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <thread>
 #include <vector>
@@ -37,6 +40,19 @@ public:
         midiRing.assign (kMidiEvents, {});
         total.store (0); midiCount.store (0); notesHeld = 0;
         lastActive.store (-(int64_t) (10 * sr)); phraseStart.store (0);
+        sounds.clear();
+    }
+
+    // Message thread: the Sound playing from now on (a preset just loaded, or an edit that settled).
+    // Keep puts every Sound heard during a take beside it.
+    void noteSound (const juce::String& name, const juce::String& stateXml, bool edit)
+    {
+        if (cap <= 0) return;
+        const int64_t pos = total.load (std::memory_order_acquire);
+        sounds.push_back ({ pos, name, stateXml, edit });
+        // Keep what the buffer still covers, plus the Sound playing as it starts.
+        while (sounds.size() > 1 && sounds[1].pos <= pos - cap) sounds.pop_front();
+        while (sounds.size() > 256) sounds.pop_front();
     }
 
     // Audio thread, before rendering: this block's incoming MIDI (short messages only).
@@ -117,6 +133,22 @@ public:
         }
         take->sound = req.soundName.isNotEmpty() ? req.soundName : juce::String ("Unsaved Sound");
         take->state = req.stateXml;
+        // The Sound playing as the take starts, then each change during it.
+        {
+            int first = -1;
+            for (int i = 0; i < (int) sounds.size(); ++i) if (sounds[(size_t) i].pos <= start) first = i;
+            for (int i = juce::jmax (0, first); i < (int) sounds.size(); ++i)
+            {
+                const auto& sn = sounds[(size_t) i];
+                if (sn.pos >= end) break;
+                take->sounds.push_back ({ juce::jmax ((int64_t) 0, sn.pos - start), sn.name, sn.state, sn.edit && i != first });
+            }
+            if (! take->sounds.empty())
+            {
+                take->state = take->sounds.front().state;
+                if (take->sounds.front().name.isNotEmpty()) take->sound = take->sounds.front().name;
+            }
+        }
         take->when = juce::Time::getCurrentTime();
         std::thread ([take, done] {
             auto json = write (*take);
@@ -152,8 +184,9 @@ public:
 
 private:
     struct MidiEvent { int64_t pos = 0; uint8_t size = 0; uint8_t bytes[3] {}; };
+    struct SoundAt { int64_t pos = 0; juce::String name, state; bool edit = false; };
     struct Take { double sr = 48000.0; int64_t start = 0; int frames = 0; std::vector<int16_t> audio; std::vector<MidiEvent> midi;
-                  juce::String sound, state; juce::Time when; };
+                  juce::String sound, state; juce::Time when; std::vector<SoundAt> sounds; };   // sounds: pos from the take's start
 
     static juce::var error (const juce::String& why)
     {
@@ -185,6 +218,9 @@ private:
             juce::MidiMessageSequence seq;
             seq.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0.0);
             seq.addEvent (juce::MidiMessage::textMetaEvent (6, "Vane take: " + t.sound + " (settings: take.vanepreset)"), 0.0);
+            for (size_t i = 1; i < t.sounds.size(); ++i)
+                seq.addEvent (juce::MidiMessage::textMetaEvent (6, (t.sounds[i].edit ? "Edited: " : "Sound: ") + t.sounds[i].name),
+                              (double) t.sounds[i].pos / t.sr * 1920.0);
             for (const auto& e : t.midi)
                 seq.addEvent (juce::MidiMessage (e.bytes, e.size), (double) (e.pos - t.start) / t.sr * 1920.0);
             seq.updateMatchedPairs();
@@ -193,6 +229,24 @@ private:
             if (fos.openedOk()) { fos.setPosition (0); fos.truncate(); mf.writeTo (fos, 0); }
         }
         if (t.state.isNotEmpty()) dir.getChildFile ("take.vanepreset").replaceWithText (t.state);
+        juce::Array<juce::var> soundList;
+        for (size_t i = 0; i < t.sounds.size(); ++i)
+        {
+            const auto& sn = t.sounds[i];
+            const double at = (double) sn.pos / t.sr;
+            juce::String file = "take.vanepreset";
+            if (i > 0 && sn.state.isNotEmpty())
+            {
+                const int secs = (int) at;
+                file = "sounds/" + juce::String ((int) i).paddedLeft ('0', 2) + " " + juce::String (secs / 60) + "-" + juce::String (secs % 60).paddedLeft ('0', 2)
+                     + " " + juce::File::createLegalFileName (sn.name.isNotEmpty() ? sn.name : juce::String ("Unsaved Sound")).substring (0, 60) + ".vanepreset";
+                dir.getChildFile ("sounds").createDirectory();
+                dir.getChildFile (file).replaceWithText (sn.state);
+            }
+            auto* so = new juce::DynamicObject();
+            so->setProperty ("at", at); so->setProperty ("name", sn.name); so->setProperty ("edit", sn.edit); so->setProperty ("file", file);
+            soundList.add (juce::var (so));
+        }
 
         auto* o = new juce::DynamicObject();
         o->setProperty ("sound", t.sound);
@@ -200,6 +254,7 @@ private:
         o->setProperty ("seconds", (double) t.frames / t.sr);
         o->setProperty ("notes", (int) std::count_if (t.midi.begin(), t.midi.end(), [] (const MidiEvent& e) { return (e.bytes[0] & 0xF0) == 0x90 && e.bytes[2] > 0; }));
         o->setProperty ("files", juce::var (juce::Array<juce::var> { "take.mid", "take.wav", "take.vanepreset" }));
+        if (soundList.size() > 1) o->setProperty ("sounds", juce::var (soundList));
         juce::var json (o);
         dir.getChildFile ("take.json").replaceWithText (juce::JSON::toString (json));
         o->setProperty ("path", dir.getFullPathName());
@@ -212,5 +267,6 @@ private:
     std::vector<MidiEvent> midiRing;
     std::atomic<int64_t> total { 0 }, midiCount { 0 }, lastActive { 0 }, phraseStart { 0 };
     int notesHeld = 0;
+    std::deque<SoundAt> sounds;   // message thread only
 };
 } // namespace vane

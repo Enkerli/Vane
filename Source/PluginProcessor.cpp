@@ -220,6 +220,49 @@ juce::String VaneProcessor::stateXmlForTake()
     return xml != nullptr ? xml->toString() : juce::String();
 }
 
+// What makes the Sound: every parameter, and the state's own properties (tuning, table, curves, chords),
+// leaving out the embedded wavetable bytes (its hash is there).
+juce::int64 VaneProcessor::soundFingerprint() const
+{
+    juce::uint64 h = 1469598103934665603ull;
+    auto mix = [&h] (juce::uint64 v) { h = (h ^ v) * 1099511628211ull; };
+    for (auto* prm : getParameters()) mix ((juce::uint64) juce::roundToInt (prm->getValue() * 1.0e6f));
+    const auto& st = apvts.state;
+    for (int i = 0; i < st.getNumProperties(); ++i)
+    {
+        const auto id = st.getPropertyName (i);
+        if (id.toString() == "wavetableData" || id.toString() == "presetName") continue;
+        mix ((juce::uint64) id.toString().hashCode64()); mix ((juce::uint64) st[id].toString().hashCode64());
+    }
+    mix ((juce::uint64) presetManager.getCurrentPresetName().hashCode64());
+    return (juce::int64) h;
+}
+
+void VaneProcessor::watchSoundForTakes()
+{
+    const auto print = soundFingerprint();
+    const auto name = presetManager.getCurrentPresetName();
+    const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    if (soundPrint == 0) { soundPrint = print; soundPrintName = name; takes.noteSound (name, stateXmlForTake(), false); return; }
+    if (name != soundPrintName)
+    {   // another preset: noted at once, where it starts
+        soundPrint = print; soundPrintName = name; soundPending = false;
+        takes.noteSound (name, stateXmlForTake(), false);
+        return;
+    }
+    if (print != soundPrint)
+    {
+        if (! soundPending || print != pendingPrint) { if (! soundPending) pendingFirst = t; soundPending = true; pendingPrint = print; pendingSince = t; }
+        // An edit is noted once it has settled for a second, or every three seconds while it goes on.
+        if (t - pendingSince >= 1.0 || t - pendingFirst >= 3.0)
+        {
+            soundPrint = print; soundPending = false;
+            takes.noteSound (name, stateXmlForTake(), true);
+        }
+    }
+    else soundPending = false;
+}
+
 void VaneProcessor::keepTake (double seconds)
 {
     vane::TakeKeeper::Request req;

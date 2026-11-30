@@ -311,7 +311,11 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
         })
         .withEventListener ("openTake", [owner] (const Array<var>& a) {
             if (a.isEmpty()) return;
-            const juce::File f = juce::File (a[0]["path"].toString()).getChildFile ("take.vanepreset");
+            // "file": one of the take's Sounds (sounds/...), else the one it starts with; never outside the take
+            const juce::File dir (a[0]["path"].toString());
+            auto rel = a[0].getProperty ("file", "take.vanepreset").toString();
+            if (rel.contains ("..") || ! rel.endsWith (".vanepreset")) rel = "take.vanepreset";
+            const juce::File f = dir.getChildFile (rel);
             if (auto x = juce::parseXML (f)) {
                 juce::MemoryBlock mb; juce::AudioProcessor::copyXmlToBinary (*x, mb);
                 owner->proc.setStateInformation (mb.getData(), (int) mb.getSize());   // the take's Sound, as it was

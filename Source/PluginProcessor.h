@@ -269,6 +269,9 @@ public:
     void keepTake (double seconds);
     std::function<void (juce::var)> onTakeKept;
     juce::String stateXmlForTake();
+    // Message thread, twice a second: tells the take keeper when the Sound changes (a preset loaded, or
+    // an edit that has settled), so a take carries every Sound played during it.
+    void watchSoundForTakes();
 
     // ── Wavetable loading (Stage 2c) ───────────────────────────────────────────
     // Loaded tables are kept alive for the session (no frees while the audio
@@ -365,7 +368,11 @@ public:
 private:
     // The Keep CC (parameter keepCC, 0 = off) is seen on the audio thread and acted on here.
     struct KeepPoller : juce::Timer { VaneProcessor& p; explicit KeepPoller (VaneProcessor& o) : p (o) { startTimerHz (10); }
-        void timerCallback() override { if (p.keepRequested.exchange (false)) p.keepTake (0.0); } };
+        int n = 0;
+        void timerCallback() override { if (++n % 5 == 0) p.watchSoundForTakes(); if (p.keepRequested.exchange (false)) p.keepTake (0.0); } };
+    juce::int64 soundPrint = 0, pendingPrint = 0; juce::String soundPrintName;
+    double pendingSince = 0.0, pendingFirst = 0.0; bool soundPending = false;
+    juce::int64 soundFingerprint() const;
     std::atomic<bool> keepRequested { false };
     int keepCCPrev = 0;
     std::atomic<float>* pKeepCC = nullptr;
