@@ -23,6 +23,7 @@ const ParamPair kParamMap[] = {
     { "VowelEn", "vowelEnable" }, { "Vowel",   "vowelPos"    }, { "VowFront","vowelFront"  },
     { "VowRound","vowelRound"  }, { "VowelAmt","vowelAmount" }, { "VowelBite","vowelReso"  },
     { "VowelMove","vowelMove"  }, { "VowelMode","vowelMode"   },
+    { "PBRange", "pitchbendRange" }, { "PBRangeStd", "nonMPEPBRange" },
     { "KeepCC", "keepCC" },
     { "Glide",   "glideTime"   }, { "GlideMode","glideMode"  }, { "GlideCurve","glideCurve" },
     { "MasterTune","masterTune"}, { "monoMode","monoMode"    },
@@ -649,6 +650,7 @@ void WebVaneEditor::timerCallback()
                 { "pressure", m.pressure.load() },
                 { "slide",    m.slide.load() },
                 { "bend",     m.bend.load() },
+                { "bendSt",   m.bendSemis.load() },   // semitones: "hz" is the note without its bend
                 { "vel",      m.velocity.load() },
             }));
         }

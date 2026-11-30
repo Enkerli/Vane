@@ -996,6 +996,7 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             m.pressure.store(v->meterPressure(), std::memory_order_relaxed);
             m.slide   .store(v->meterSlide(),    std::memory_order_relaxed);
             m.bend    .store(v->meterBend(),     std::memory_order_relaxed);
+            m.bendSemis.store(v->meterBendSemis(), std::memory_order_relaxed);
             m.velocity.store(v->meterVelocity(), std::memory_order_relaxed);
         }
     }
