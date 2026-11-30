@@ -1,0 +1,84 @@
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_events/juce_events.h>
+#include "Takes/TakeKeeper.h"
+
+// Keep the last phrase: the MIDI, the audio and the settings land in a take folder.
+class TakeKeeperTests : public juce::UnitTest
+{
+public:
+    TakeKeeperTests() : juce::UnitTest ("TakeKeeper", "Vane") {}
+
+    void runTest() override
+    {
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vane-takes-test");
+        dir.deleteRecursively(); vane::TakeKeeper::folderOverride = dir;
+        const double sr = 48000.0; const int block = 480;
+        vane::TakeKeeper k; k.prepare (sr);
+        // 3 s of silence, then a phrase of two notes over 2 s, then 3 s of silence
+        juce::AudioBuffer<float> buf (2, block);
+        k.noteSound ("Test Sound", "<Vane/>", false);   // playing from the start
+        for (int b = 0; b < (int) (8.0 * sr) / block; ++b)
+        {
+            const double t = b * block / sr;
+            juce::MidiBuffer m;
+            if (b == (int) (3.0 * sr) / block) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 10);
+            if (b == (int) (4.0 * sr) / block) { m.addEvent (juce::MidiMessage::noteOff (1, 60), 0); m.addEvent (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100), 0); }
+            if (b == (int) (5.0 * sr) / block) m.addEvent (juce::MidiMessage::noteOff (1, 62), 0);
+            k.addMidi (m);
+            if (b == (int) (4.0 * sr) / block) k.noteSound ("Other Sound", "<Vane other=\"1\"/>", false);   // patch surfing mid-phrase
+            if (b == (int) (4.5 * sr) / block) k.noteSound ("Other Sound", "<Vane other=\"2\"/>", true);    // then an edit
+            const bool sounding = t >= 3.0 && t < 5.2;
+            for (int i = 0; i < block; ++i) { const float v = sounding ? 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * (b * block + i) / sr) : 0.0f;
+                buf.setSample (0, i, v); buf.setSample (1, i, v); }
+            k.addAudio (buf.getReadPointer (0), buf.getReadPointer (1), block);
+        }
+        juce::var got; bool done = false;
+        k.keep ({ 0.0, "Test Sound", "<Vane/>" }, [&] (juce::var j) { got = j; done = true; });
+        for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+
+        beginTest ("the last phrase is kept, with its MIDI, audio and settings");
+        expect (done, "the take was written");
+        expect (! got.hasProperty ("error"), got.getProperty ("error", "").toString());
+        const double secs = (double) got.getProperty ("seconds", 0.0);
+        expect (secs > 2.0 && secs < 4.5, "phrase length " + juce::String (secs));   // 3.0-0.3 .. 5.2+1.5
+        expectEquals ((int) got.getProperty ("notes", 0), 2);
+        const juce::File take (got.getProperty ("path", "").toString());
+        expect (take.getChildFile ("take.wav").getSize() > 44, "take.wav written");
+        expect (take.getChildFile ("take.mid").getSize() > 20, "take.mid written");
+        expectEquals (take.getChildFile ("take.vanepreset").loadFileAsString(), juce::String ("<Vane/>"));
+        { juce::MidiFile mf; juce::FileInputStream in (take.getChildFile ("take.mid")); expect (mf.readFrom (in), "take.mid reads back");
+          int ons = 0; for (auto* e : *mf.getTrack (0)) if (e->message.isNoteOn()) ++ons; expectEquals (ons, 2); }
+
+        beginTest ("every Sound played during the take is kept, where it started");
+        {
+            const auto* sounds = got.getProperty ("sounds", {}).getArray();
+            expect (sounds != nullptr && sounds->size() == 3, "three Sounds");
+            if (sounds != nullptr && sounds->size() == 3)
+            {
+                expectEquals ((*sounds)[0].getProperty ("name", "").toString(), juce::String ("Test Sound"));
+                expectEquals ((*sounds)[1].getProperty ("name", "").toString(), juce::String ("Other Sound"));
+                expect (! (bool) (*sounds)[1].getProperty ("edit", true));
+                expect ((bool) (*sounds)[2].getProperty ("edit", false));
+                expectWithinAbsoluteError ((double) (*sounds)[1].getProperty ("at", 0.0), 4.0 - (3.0 - 0.3), 0.05);
+                expectEquals (take.getChildFile ((*sounds)[2].getProperty ("file", "").toString()).loadFileAsString(), juce::String ("<Vane other=\"2\"/>"));
+            }
+            juce::MidiFile mf; juce::FileInputStream in (take.getChildFile ("take.mid")); mf.readFrom (in);
+            int marks = 0; for (auto* e : *mf.getTrack (0)) if (e->message.isTextMetaEvent() && e->message.getTextFromTextMetaEvent().contains ("Other Sound")) ++marks;
+            expectEquals (marks, 2);
+        }
+
+        beginTest ("the takes list finds it");
+        auto list = vane::TakeKeeper::list();
+        expectEquals (list.size(), 1);
+        expectEquals (list[0].getProperty ("sound", "").toString(), juce::String ("Test Sound"));
+
+        beginTest ("asking for the last seconds keeps that much");
+        done = false; k.keep ({ 5.0, "Test Sound", "" }, [&] (juce::var j) { got = j; done = true; });
+        for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+        expectWithinAbsoluteError ((double) got.getProperty ("seconds", 0.0), 5.0, 0.02);
+
+        dir.deleteRecursively(); vane::TakeKeeper::folderOverride = juce::File();
+    }
+};
+
+static TakeKeeperTests takeKeeperTests;
