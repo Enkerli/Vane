@@ -41,7 +41,7 @@ const ParamPair kParamMap[] = {
     { "WgBellBright", "waveguideBellBrightness" }, { "WgConical", "waveguideConical" },
     { "WgBreathNoise", "waveguideBreathNoise" }, { "WgGrowl", "waveguideGrowl" },
     // Model choice and WindCore character controls; keys match the WindCore panel in music-suite apps/vane/index.html.
-    { "WgModel", "waveguideModel" },
+    { "WgModel", "waveguideModel" }, { "Transpose", "transpose" },
     // A voice on the audio input articulating WindCore (docs/voice-input.md).
     { "VoiceTongue", "voiceTongue" }, { "VoiceChiff", "voiceChiff" }, { "VoiceVowel", "voiceVowel" }, { "VoiceBreath", "voiceBreath" }, { "VoiceUpper", "voiceUpper" }, { "VoicePitch", "voicePitch" }, { "VoiceTranspose", "voiceTranspose" }, { "VoicePitchBend", "voicePitchBend" }, { "VoicePitchSlew", "voicePitchSlew" }, { "VoiceMidiOut", "voiceMidiOut" },
     { "RoomMix", "roomMix" }, { "RoomSize", "roomSize" }, { "RoomTone", "roomTone" },

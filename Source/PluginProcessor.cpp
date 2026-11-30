@@ -128,6 +128,7 @@ VaneProcessor::VaneProcessor()
                 v->setUnisonParams(pUniV, pUniD, pUniW);
                 v->setUnisonHandoff(lastUnisonPhase.data(), &lastFilterRS1, &lastFilterRS2);
                 v->setWaveguideHandoff(&lastWaveguideVoice);
+                v->setTransposeParam(apvts.getRawParameterValue("transpose"));
                 v->setWaveguideModel(apvts.getRawParameterValue("waveguideModel"));
                 v->setWindCore(&windCharacter);
                 v->setMasterBendRange(&masterBendRange, &perNoteBendRange);
@@ -1370,6 +1371,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout VaneProcessor::createParamet
     //   2. In renderNextBlock, add it to totalSemitones (in cents / 100).
     //   3. Consider whether it should also offset baseHz before smoothedHz is set
     //      in noteStarted() so portamento and MTS are both affected.
+    // Transpose: wind controllers send WRITTEN pitch; a tenor sax sounds a major
+    // ninth lower (-14), an alto a major sixth lower (-9), a soprano a tone (-2).
+    layout.add(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{"transpose", 1}, "Transpose (semitones)", -24, 24, 0));
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"masterTune", 1}, "Master Tune (cents)",
         juce::NormalisableRange<float>(-100.0f, 100.0f), 0.0f));

@@ -26,6 +26,14 @@
 // at the end of renderNextBlock and README "Legato voice handoff").
 class SynthVoice : public juce::MPESynthesiserVoice {
 public:
+    /** Transpose (semitones, -24..+24) applied to every incoming note before tuning:
+        wind controllers send written pitch, and a tenor sounds a major ninth lower (-14). */
+    void setTransposeParam(std::atomic<float>* t) noexcept { paramTranspose = t; }
+    int soundingNote(int midiNote) const noexcept {
+        const int t = paramTranspose ? (int) std::lround(paramTranspose->load()) : 0;
+        return std::clamp(midiNote + t, 0, 127);
+    }
+
     // The constructor parameter list is long because voices need live access to
     // APVTS raw-parameter pointers (safe on the audio thread) and shared atomics
     // for cross-voice state (legato handoff).  A future refactor should pack these
@@ -508,6 +516,7 @@ private:
     const windcore::Character*                    windCharacter = nullptr;
     float                                         windBreathPrev = 0.0f;   // breath at the end of the last block (ramped per sample)
     std::atomic<float>*                           paramWgModel = nullptr;  // 0 MiniSax, 1 WindCore
+    std::atomic<float>*                           paramTranspose = nullptr;  // semitones
     const std::atomic<float>*                     masterBendRangeSrc = nullptr;
     const std::atomic<float>*                     perNoteBendRangeSrc = nullptr;
     const std::atomic<uint16_t>*                  standardChannelsSrc = nullptr;
