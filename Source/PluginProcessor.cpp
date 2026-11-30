@@ -209,10 +209,31 @@ VaneProcessor::VaneProcessor()
 #endif
 }
 
-VaneProcessor::~VaneProcessor() { stopVirtualPorts(); closeAllSources(); }
+VaneProcessor::~VaneProcessor() { keepPoller.reset(); stopVirtualPorts(); closeAllSources(); }
+
+juce::String VaneProcessor::stateXmlForTake()
+{
+    auto state = apvts.copyState();
+    vane::reedmodel::stampName(state);
+    state.setProperty("routingV", 2, nullptr);
+    auto xml = state.createXml();
+    return xml != nullptr ? xml->toString() : juce::String();
+}
+
+void VaneProcessor::keepTake (double seconds)
+{
+    vane::TakeKeeper::Request req;
+    req.seconds = seconds;
+    req.soundName = presetManager.getCurrentPresetName();
+    req.stateXml = stateXmlForTake();
+    takes.keep (req, [this] (juce::var take) { if (onTakeKept) onTakeKept (take); });
+}
 
 void VaneProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    takes.prepare(sampleRate);
+    if (pKeepCC == nullptr) pKeepCC = apvts.getRawParameterValue("keepCC");
+    if (keepPoller == nullptr && ! isNonRealtime()) keepPoller = std::make_unique<KeepPoller>(*this);
     synth.setCurrentPlaybackSampleRate(sampleRate);
     modMatrix.prepare(sampleRate, samplesPerBlock);
     voiceTracker.prepare(sampleRate);
@@ -620,6 +641,7 @@ bool VaneProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    takes.addMidi(midi);   // the MIDI as it arrived, for Keep
     voiceMidi.clear();
     const int   voicePitchMode = pVoicePitch != nullptr ? (int) std::lround(pVoicePitch->load()) : 0;
     const float pbRange = juce::jmax(1.0f, pNonMPEPBRangeRaw != nullptr ? pNonMPEPBRangeRaw->load() : 2.0f);
@@ -781,6 +803,15 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
                         || (routeModMask.load (std::memory_order_relaxed) & (1u << (ch - 1)));
         if (msg.isController()) {
             const int cc = msg.getControllerNumber();
+            // Keep from a pedal or a button: the Keep CC going from below 64 to 64 or more.
+            if (pKeepCC != nullptr) {
+                const int kcc = (int) std::lround(pKeepCC->load());
+                if (kcc > 0 && cc == kcc) {
+                    const int v = msg.getControllerValue();
+                    if (v >= 64 && keepCCPrev < 64) keepRequested.store(true);
+                    keepCCPrev = v;
+                }
+            }
             // The host's MPE Configuration Message (RPN 6 on channel 1 or 16): from then on its member channels are
             // MPE, whatever the rig says (SynthVoice::isStandardChannel). Zero members turns MPE off again.
             if (chValid) {
@@ -985,6 +1016,7 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     // Room: the space the instrument sounds in (does nothing at mix 0).
     room.setParams(pRoomMix ? pRoomMix->load() : 0.0f, pRoomSize ? pRoomSize->load() : 0.35f, pRoomTone ? pRoomTone->load() : 0.5f);
     room.process(L, R, buffer.getNumSamples());
+    takes.addAudio(L, R, buffer.getNumSamples());   // what Vane played, for Keep
 
     pushSpectrumSamples (L, buffer.getNumSamples());   // real FFT of the output
 
@@ -1686,6 +1718,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout VaneProcessor::createParamet
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"nonMPEPBRange", 1}, "Pitchbend Range (st)",
         juce::NormalisableRange<float>(1.0f, 96.0f, 1.0f), 2.0f));
+    // Keep (the take keeper) from a controller: this CC rising to 64 or more keeps the last phrase. 0 = off.
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"keepCC", 1}, "Keep CC", 0, 127, 0));
 
     // ── Macro source bindings ─────────────────────────────────────────────────
     // These parameters decouple abstract macro names from concrete MIDI sources.

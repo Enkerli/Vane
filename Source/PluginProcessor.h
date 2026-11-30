@@ -15,6 +15,7 @@
 #include "MPE/TuningClient.h"
 #include "Preset/PresetManager.h"
 #include "Synth/ReedModel.h"
+#include "Takes/TakeKeeper.h"
 #include "Preset/ChordConfigStore.h"
 #include "Profile/ProfileManager.h"
 
@@ -261,6 +262,14 @@ public:
     // All-notes-off / reset — called from the UI "panic" bridge event.
     void panic() { synth.turnOffAllVoices (false); }
 
+    // ── Takes (Source/Takes/TakeKeeper.h): the last two minutes, kept on request ──
+    vane::TakeKeeper takes;
+    // Keep: seconds 0 is the last phrase. onTakeKept (set by the editor) hears about every take written,
+    // whether the panel or the Keep CC asked for it.
+    void keepTake (double seconds);
+    std::function<void (juce::var)> onTakeKept;
+    juce::String stateXmlForTake();
+
     // ── Wavetable loading (Stage 2c) ───────────────────────────────────────────
     // Loaded tables are kept alive for the session (no frees while the audio
     // thread may still read the previous pointer); activeWavetable is the one all
@@ -354,6 +363,13 @@ public:
     }
 
 private:
+    // The Keep CC (parameter keepCC, 0 = off) is seen on the audio thread and acted on here.
+    struct KeepPoller : juce::Timer { VaneProcessor& p; explicit KeepPoller (VaneProcessor& o) : p (o) { startTimerHz (10); }
+        void timerCallback() override { if (p.keepRequested.exchange (false)) p.keepTake (0.0); } };
+    std::atomic<bool> keepRequested { false };
+    int keepCCPrev = 0;
+    std::atomic<float>* pKeepCC = nullptr;
+    std::unique_ptr<KeepPoller> keepPoller;
     juce::Array<LibraryEntry>               library;          // parsed once at construction
     void parseLibraryManifest();
     // Active loaded table: shared_ptr keeps this instance's table alive; the

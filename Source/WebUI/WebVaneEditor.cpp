@@ -23,6 +23,7 @@ const ParamPair kParamMap[] = {
     { "VowelEn", "vowelEnable" }, { "Vowel",   "vowelPos"    }, { "VowFront","vowelFront"  },
     { "VowRound","vowelRound"  }, { "VowelAmt","vowelAmount" }, { "VowelBite","vowelReso"  },
     { "VowelMove","vowelMove"  }, { "VowelMode","vowelMode"   },
+    { "KeepCC", "keepCC" },
     { "Glide",   "glideTime"   }, { "GlideMode","glideMode"  }, { "GlideCurve","glideCurve" },
     { "MasterTune","masterTune"}, { "monoMode","monoMode"    },
     { "UniVox",  "unisonVoices"}, { "UniDet","unisonDetune"  }, { "UniWid","unisonWidth" },
@@ -300,6 +301,28 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
             }
         })
         .withEventListener ("panic",        [owner] (const Array<var>&) { owner->proc.panic(); })
+        // ── Takes: keep the last phrase (or seconds), list them, open one, show its folder ──
+        .withEventListener ("keep", [owner] (const Array<var>& a) {
+            const double secs = a.isEmpty() ? 0.0 : (double) a[0].getProperty ("seconds", 0.0);
+            owner->proc.keepTake (secs);
+        })
+        .withEventListener ("requestTakes", [owner] (const Array<var>&) {
+            owner->webView.emitEventIfBrowserIsVisible ("takes", makeObj ({ { "takes", vane::TakeKeeper::list() } }));
+        })
+        .withEventListener ("openTake", [owner] (const Array<var>& a) {
+            if (a.isEmpty()) return;
+            const juce::File f = juce::File (a[0]["path"].toString()).getChildFile ("take.vanepreset");
+            if (auto x = juce::parseXML (f)) {
+                juce::MemoryBlock mb; juce::AudioProcessor::copyXmlToBinary (*x, mb);
+                owner->proc.setStateInformation (mb.getData(), (int) mb.getSize());   // the take's Sound, as it was
+                juce::MessageManager::callAsync ([owner] { owner->sendInitialState(); });
+            }
+        })
+        .withEventListener ("revealTake", [owner] (const Array<var>& a) {
+            if (a.isEmpty()) return;
+            const juce::File d (a[0]["path"].toString());
+            if (d.isDirectory()) d.getChildFile ("take.wav").revealToUser();
+        })
         // Portable text export/import of the CURRENT patch (full APVTS state).
         .withEventListener ("requestExport", [owner] (const Array<var>&) {
             auto state = owner->proc.apvts.copyState();
@@ -512,6 +535,11 @@ WebVaneEditor::WebVaneEditor (VaneProcessor& p)
             listenedParams.add (pwid->paramID);
         }
 
+    // A take written (from the panel or the Keep CC): tell the panel.
+    juce::Component::SafePointer<WebVaneEditor> safe (this);
+    proc.onTakeKept = [safe] (juce::var take) {
+        if (safe != nullptr) safe->webView.emitEventIfBrowserIsVisible ("takeKept", makeObj ({ { "take", take } })); };
+
     juce::MessageManager::callAsync ([this] { navigateIfNeeded(); });
     // WebKitGTK on a Pi4 is CPU-heavy; half the UI telemetry rate on Linux to
     // leave DSP headroom (still smooth enough for meters/stage).  Apple WKWebView
@@ -526,6 +554,7 @@ WebVaneEditor::WebVaneEditor (VaneProcessor& p)
 WebVaneEditor::~WebVaneEditor()
 {
     stopTimer();
+    proc.onTakeKept = nullptr;
     for (const auto& id : listenedParams)
         proc.apvts.removeParameterListener (id, this);
 }
