@@ -50,6 +50,43 @@ void PresetManager::loadPreset(const juce::String& name)
     }
 }
 
+juce::var PresetManager::factsFromState(const juce::XmlElement& stateIn)
+{
+    juce::XmlElement state (stateIn);
+    vane::reedmodel::upgrade (state);   // the model this build would play it on
+    auto param = [&state] (const char* id, double fallback) {
+        if (auto* p = state.getChildByAttribute ("id", id)) return p->getDoubleAttribute ("value", fallback);
+        return fallback;
+    };
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("ctrl", state.getStringAttribute ("controllerName"));
+    o->setProperty ("mono", param ("monoMode", 0.0) > 0.5);
+    const bool reed = param ("waveguideOn", 0.0) > 0.5;
+    o->setProperty ("reed", reed);
+    if (reed)
+    {
+        const auto& n = vane::reedmodel::names();
+        o->setProperty ("model", n[juce::jlimit (0, n.size() - 1, juce::roundToInt (param ("waveguideModel", 0.0)))]);
+    }
+    else o->setProperty ("wavetable", state.getStringAttribute ("wavetableName"));
+    o->setProperty ("voice", param ("voiceTongue", 0.0) > 0.5 || juce::roundToInt (param ("voicePitch", 0.0)) != 0);
+    o->setProperty ("tuning", state.getStringAttribute ("tuningSource", "mts"));
+    o->setProperty ("tuningId", state.getStringAttribute ("internalTuningId"));
+    return juce::var (o);
+}
+
+juce::var PresetManager::getPresetFacts(const juce::String& name) const
+{
+    const auto file = getPresetsDirectory().getChildFile (name + fileExtension);
+    const auto when = file.getLastModificationTime();
+    auto it = factsCache.find (name);
+    if (it != factsCache.end() && it->second.when == when) return it->second.facts;
+    juce::var facts;
+    if (auto xml = juce::XmlDocument::parse (file)) facts = factsFromState (*xml);
+    factsCache[name] = { when, facts };
+    return facts;
+}
+
 void PresetManager::deletePreset(const juce::String& name)
 {
     getPresetsDirectory().getChildFile(name + fileExtension).deleteFile();

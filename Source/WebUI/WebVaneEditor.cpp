@@ -111,6 +111,18 @@ WebVaneEditor::provideResource (const juce::String& path)
  * binary and its UI rejected a string the engine parsed; nothing on screen said
  * so, and it cost hours.
  */
+static juce::File panelStoreFile()
+{
+    auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Vane");
+    dir.createDirectory();
+    return dir.getChildFile ("Panel.json");
+}
+static juce::var panelStoreRead()
+{
+    auto v = juce::JSON::parse (panelStoreFile());
+    return v.isObject() ? v : juce::var (new juce::DynamicObject());
+}
+
 static juce::String buildStampScript()
 {
     const auto self = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
@@ -249,6 +261,16 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
         })
         .withEventListener ("chordResetRotation", [owner] (const Array<var>&) {
             owner->proc.resetChordRotation();
+        })
+        // ── The panel's own memory (favourites, recent Sounds, sets, descriptions): a file beside the
+        // presets, so it survives the host reloading the page and is shared by every host.
+        .withEventListener ("panelStoreSet", [] (const Array<var>& a) {
+            if (a.isEmpty()) return;
+            const auto key = a[0]["key"].toString();
+            if (key.isEmpty() || ! key.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")) return;
+            auto all = panelStoreRead();
+            if (auto* o = all.getDynamicObject()) o->setProperty (key, a[0]["value"]);
+            panelStoreFile().replaceWithText (juce::JSON::toString (all));
         })
         .withEventListener ("presetLoad", [owner] (const Array<var>& a) {
             if (a.isEmpty()) return;
@@ -921,7 +943,11 @@ void WebVaneEditor::sendPresetList()
 {
     auto names = proc.presetManager.getPresetNames();
     juce::Array<juce::var> arr;
-    for (auto& n : names) arr.add (makeObj ({ { "name", n }, { "ctrl", "" }, { "scale", "" } }));
+    for (auto& n : names)
+    {
+        const auto facts = proc.presetManager.getPresetFacts (n);
+        arr.add (makeObj ({ { "name", n }, { "ctrl", facts.getProperty ("ctrl", "") }, { "scale", "" }, { "facts", facts } }));
+    }
     const auto cur = proc.presetManager.getCurrentPresetName();
     const int  sel = names.indexOf (cur);   // -1 if unsaved / not found — do NOT default to 0
     webView.emitEventIfBrowserIsVisible ("presetList",
@@ -938,6 +964,7 @@ void WebVaneEditor::sendInitialState()
         for (const auto& n : m->choices) names.add (n);
         webView.emitEventIfBrowserIsVisible ("reedModels", makeObj ({ { "names", juce::var (names) } }));
     }
+    webView.emitEventIfBrowserIsVisible ("panelStore", makeObj ({ { "data", panelStoreRead() } }));   // before the preset list
     for (auto& p : kParamMap) emitParam (p.apvts);
     sendSlotState();
     sendPresetList();
