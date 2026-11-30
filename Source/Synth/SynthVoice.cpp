@@ -249,6 +249,11 @@ void SynthVoice::noteStarted()
     // rendering, so reading the predecessor is race-free.  The adopted bores
     // are then read at the new delay length next block — a physical slur, not
     // a re-attack from an empty tube.
+    // An extra reed model (ReedModelPack.h) hears of the note here; the pack's own breath and slur logic
+    // shape the transition (it may be one shared engine that the new note claims).
+    if (auto* pack = packSelected())
+        pack->noteStart(this, packModel(), soundingNote(currentlyPlayingNote.initialNote), isLegato);
+
     if (!isLegato) {
         for (int j = 0; j < kMaxUnison; ++j) {
             waveguideVoices[(size_t) j].reset(waveguideSeeds[(size_t) j]);
@@ -540,6 +545,7 @@ void SynthVoice::noteStopped(bool allowTailOff)
     } else {
         active       = false;
         isTailingOff = false;
+        releasePacks();
         clearCurrentNote();
     }
 }
@@ -602,6 +608,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
     bool monoNow = paramMono && (paramMono->load() > 0.5f);
     if (monoNow && sharedLegatoGen && sharedLegatoGen->load() != myLegatoGen) {
         active = false; isTailingOff = false;
+        releasePacks();
         clearCurrentNote();
         return;
     }
@@ -736,7 +743,9 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
     // The engine smooths its own breath/gate internally (20 ms / 11 ms), so
     // block-rate reads of the tone parameters are sufficient here.
     const bool wgOn = paramWgOn && paramWgOn->load() > 0.5f;
-    const bool useWind = wgOn && windSelected();
+    vane::reedpack::Pack* const pack = wgOn ? packSelected() : nullptr;
+    const bool usePack = pack != nullptr;
+    const bool useWind = wgOn && ! usePack && windSelected();
     minisax::VoiceInputs wgIn;
     float wgBreath = 0.0f;
     if (wgOn) {
@@ -796,10 +805,22 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
     }
     // A voice on the audio input as the breath (WindCore, docs/voice-input.md): the controller's breath times how
     // loud the voice is (held through closures), by the Voice Breath Follow share.
-    if (useWind && paramVoiceBreath != nullptr) {
+    if ((useWind || usePack) && paramVoiceBreath != nullptr) {
         const float follow = paramVoiceBreath->load();
-        if (follow > 0.001f && modMatrix.voiceInput.active.load(std::memory_order_relaxed))
+        if (follow > 0.001f && modMatrix.voiceInput.active.load(std::memory_order_relaxed)) {
             wgBreath *= (1.0f - follow) + follow * modMatrix.voiceInput.follow.load(std::memory_order_relaxed);
+            if (usePack) wgIn.params.breath = wgBreath;     // extra reed models read it from here
+        }
+    }
+    // Voice Tongue for extra reed models: the gate follows the mouth, and a consonant closes it for one
+    // control step so the model re-attacks (WindCore has its own tongue stroke, below).
+    if (usePack) {
+        voiceOpen = true; voiceRetongue = false;
+        const auto& vinP = modMatrix.voiceInput;
+        if (paramVoiceTongue != nullptr && paramVoiceTongue->load() > 0.5f && vinP.active.load(std::memory_order_relaxed)) {
+            voiceOpen = vinP.open.load(std::memory_order_relaxed);
+            voiceRetongue = vinP.onsetThisBlock.load(std::memory_order_relaxed) && voiceOpen && ! isTailingOff;
+        }
     }
     // WindCore: this block's settings and tables from the shared control layer. Breath is read
     // once per block, so it is ramped per sample from where the last block ended.
@@ -1006,6 +1027,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
             tailLevel *= 0.9995f;
             if (tailLevel < 0.0001f) {
                 active = false; isTailingOff = false;
+                releasePacks();
                 clearCurrentNote();
                 break;
             }
@@ -1015,6 +1037,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
         filter.setCutoff(cutoffNow);
         float subGain = 1.0f;
         float reqHzNow = baseHz;   // resolved pitch this sample (glide × pitchbend)
+        float packHzNow = baseHz;     // extra reed models: target pitch x bend and modulation (no glide)
         float windPitchMult = 1.0f;   // WindCore: bend and modulation only (it slurs by itself, without Vane's glide)
         {
             float hzBase;
@@ -1055,6 +1078,9 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
             windPitchMult = smoothedPitchMult.getNextValue();
             const float reqHz = hzBase * windPitchMult;
             reqHzNow = reqHz;
+            // Extra reed models slur by themselves, so they get the TARGET pitch plus bend and
+            // modulation - not Vane's glide, which would fight that slur from the inside.
+            packHzNow = baseHz * windPitchMult;
             osc.setFrequency(reqHz * uDetMul[0]);
             for (int j = 1; j < uN; ++j) unisonOscs[j - 1].setFrequency(reqHz * uDetMul[j]);
 
@@ -1090,7 +1116,30 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
             constexpr float kWaveguideMakeupGain = 2.5f;  // engine peaks ~0.4 at full breath
             constexpr float kWindMakeupGain = 0.3f;       // WindCore is calibrated to -18 dB rms at mf; its bright low notes peak well above that
             wgIn.gate = isTailingOff ? 0.0f : 1.0f;
-            if (useWind) {
+            if (usePack) {
+                if (! voiceOpen) wgIn.gate = 0.0f;
+                else if (voiceRetongue) { wgIn.gate = 0.0f; if ((i & (vane::reedpack::kControlStep - 1)) == 0) voiceRetongue = false; }   // one posted step closed
+                // The processor renders the pack after the voices; the voice only posts its controls.
+                if ((i & (vane::reedpack::kControlStep - 1)) == 0) {
+                    vane::reedpack::Frame fr;
+                    fr.in = wgIn; fr.basePitchHz = packHzNow;
+                    fr.note = soundingNote(currentlyPlayingNote.initialNote);
+                    if (!unisonOn) {
+                        pack->post(this, 0, startSample + i, fr);
+                    } else {
+                        // one stacked voice per slot, detuned or on its chord interval,
+                        // spread like the oscillators (equal power, normalised)
+                        const int note0 = fr.note;
+                        for (int j = 0; j < uN; ++j) {
+                            fr.pitchMul = uDetMul[j]; fr.panL = uPanL[j]; fr.panR = uPanR[j];
+                            fr.note = note0 + ((j > 0 && chordMode) ? (int) std::lround(chordInterval[j - 1]) : 0);
+                            pack->post(this, j, startSample + i, fr);
+                        }
+                    }
+                    pack->releaseSlots(this, std::max(1, uN));   // Unison turned down while playing: let the rest go
+                }
+                waveL = waveR = 0.0f;
+            } else if (useWind) {
                 // WindCore: the horn takes the TARGET pitch (a note change is a key moving, which the
                 // engine crossfades itself) with bend and modulation on top, and breath ramped across
                 // the block. Pitch is refreshed every 8 samples, the engine's own control rate.

@@ -4,9 +4,13 @@
 // A saved state carries the model's NAME ("reedModel") beside its number, and the name wins when it is
 // loaded: builds may offer more models after these two, and a number alone would not say which was meant.
 // A name this build does not offer loads as WindCore, and the player is told. A state with no name (saved
-// before this) keeps its number.
+// before this) keeps its number, unless a pack recognises it as one of its own older saves.
+//
+// The models after these two come from the extra reed-model packs built in (ReedModelPack.h), in the
+// order they registered.
 #include <juce_data_structures/juce_data_structures.h>
 #include <juce_core/juce_core.h>
+#include "Synth/ReedModelPack.h"
 
 namespace vane::reedmodel
 {
@@ -14,9 +18,17 @@ namespace vane::reedmodel
 
     inline const juce::StringArray& names()
     {
-        static const juce::StringArray n { "MiniSax", "WindCore" };
+        static const juce::StringArray n = [] {
+            juce::StringArray all { "MiniSax", "WindCore" };
+            for (const auto& r : reedpack::registry()) all.addArray (r.models);
+            return all;
+        }();
         return n;
     }
+    static constexpr int kFirstExtra = 2;   // the first pack's first model
+
+    // `raw` is the parameter's raw value (the choice index as a float).
+    inline bool is (float raw, Index m) noexcept { return juce::roundToInt (raw) == m; }
 
     // Where upgrade() leaves its message in the loaded state, for the editor to show once.
     static constexpr const char* noticeProperty = "reedModelNotice";
@@ -37,14 +49,21 @@ namespace vane::reedmodel
     {
         state.removeAttribute (noticeProperty);
         const auto name = state.getStringAttribute ("reedModel");
-        if (name.isEmpty()) return {};
-        int index = names().indexOf (name);
+        int index = -1;
         juce::String message;
-        if (index < 0)
+        if (name.isNotEmpty())
         {
-            index = WindCore;
-            message = "This sound uses the reed model \"" + name + "\", which this build of Vane does not have. Playing it on WindCore.";
+            index = names().indexOf (name);
+            if (index < 0)
+            {
+                index = WindCore;
+                message = "This sound uses the reed model \"" + name + "\", which this build of Vane does not have. Playing it on WindCore.";
+            }
         }
+        else
+            for (const auto& r : reedpack::registry())
+                if (r.legacyModel && (index = r.legacyModel (state)) >= 0) break;
+        if (index < 0) return {};
         auto* param = state.getChildByAttribute ("id", "waveguideModel");
         if (param == nullptr)
         {

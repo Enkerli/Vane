@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include <chrono>
 #include "PluginEditor.h"
 #if !VANE_HEADLESS
  #include "WebUI/WebVaneEditor.h"
@@ -82,6 +83,24 @@ VaneProcessor::VaneProcessor()
     zone.setLowerZone(15);
     synth.setZoneLayout(zone);
 
+    // Extra reed models (ReedModelPack.h): one pack per registration, its models after MiniSax and WindCore.
+    {
+        int first = vane::reedmodel::kFirstExtra;
+        for (const auto& r : vane::reedpack::registry()) {
+            PackSlot slot; slot.pack = r.create ? r.create() : nullptr; slot.first = first; slot.count = r.models.size();
+            if (slot.pack != nullptr) {
+                slot.pack->attach(apvts);
+                for (int k = 0; k < slot.count && first + k < SynthVoice::kMaxModels; ++k) {
+                    packForModel[(size_t) (first + k)] = slot.pack.get();
+                    indexInPack[(size_t) (first + k)] = k;
+                }
+                reedPacks.push_back(std::move(slot));
+            }
+            first += r.models.size();
+        }
+        pWaveguideOnPack = apvts.getRawParameterValue("waveguideOn");
+    }
+
     // Cache SynthVoice* once (avoid per-block dynamic_cast) for the per-voice meters.
     for (int i = 0; i < synth.getNumVoices(); ++i)
         voicePtrs.push_back(dynamic_cast<SynthVoice*>(synth.getVoice(i)));
@@ -131,6 +150,7 @@ VaneProcessor::VaneProcessor()
                 v->setTransposeParam(apvts.getRawParameterValue("transpose"));
                 v->setWaveguideModel(apvts.getRawParameterValue("waveguideModel"));
                 v->setWindCore(&windCharacter);
+                v->setReedPacks(packForModel.data(), indexInPack.data(), SynthVoice::kMaxModels);
                 v->setMasterBendRange(&masterBendRange, &perNoteBendRange);
                 v->setStandardChannels(&routeStdMask, &hostMpe);
                 v->setVoiceParams(apvts.getRawParameterValue("voiceTongue"), apvts.getRawParameterValue("voiceChiff"), apvts.getRawParameterValue("voiceVowel"), apvts.getRawParameterValue("voiceBreath"), apvts.getRawParameterValue("voiceUpper"));
@@ -288,6 +308,7 @@ void VaneProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     for (int i = 0; i < synth.getNumVoices(); ++i)
         if (auto* v = dynamic_cast<SynthVoice*>(synth.getVoice(i)))
             v->prepare(sampleRate, samplesPerBlock);
+    for (auto& slot : reedPacks) slot.pack->prepare(sampleRate, samplesPerBlock);
 
     // 20 ms ramp so output-level automation never causes a zipper click.
     room.prepare(sampleRate);
@@ -822,14 +843,41 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         for (int k = 0; k < windcore::Character::kNum; ++k)
             pWindRaw[(size_t) k] = apvts.getRawParameterValue(windParamId(k));
     }
-    if (pWaveguideModelRaw && pWaveguideModelRaw->load() > 0.5f && pWindRaw[0] != nullptr) {
+    if (pWaveguideModelRaw && vane::reedmodel::is (pWaveguideModelRaw->load(), vane::reedmodel::WindCore) && pWindRaw[0] != nullptr) {
         float v[windcore::Character::kNum];
         for (int k = 0; k < windcore::Character::kNum; ++k) v[k] = pWindRaw[(size_t) k]->load();
         windCharacter.set(v);
     }
+    // Extra reed models: each pack reads its settings and hears which of its models plays this block,
+    // before the voices render (they ask it whether that model may play). The whole block is then timed
+    // for the packs (a CPU guard, say).
+    for (auto& slot : reedPacks) {
+        vane::reedpack::BlockInfo info;
+        info.numSamples = buffer.getNumSamples();
+        info.offline = isNonRealtime();
+        for (const auto m : midi) if (m.getMessage().isNoteOn()) { info.noteOnInBlock = true; break; }
+        const int m = pWaveguideModelRaw ? juce::roundToInt(pWaveguideModelRaw->load()) : -1;
+        const bool wgOn = pWaveguideOnPack && pWaveguideOnPack->load() > 0.5f;
+        info.model = wgOn && m >= slot.first && m < slot.first + slot.count ? m - slot.first : -1;
+        info.voiceActive = modMatrix.voiceInput.active.load(std::memory_order_relaxed);
+        info.voiceOpen = modMatrix.voiceInput.open.load(std::memory_order_relaxed);
+        info.voiceVowel = voiceTracker.vowel;
+        slot.pack->beginBlock(info);
+    }
+    struct PackTimer {
+        std::vector<PackSlot>& packs; int n;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~PackTimer() {
+            if (packs.empty()) return;
+            const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            for (auto& slot : packs) slot.pack->endBlock(secs, n);
+        }
+    } packTimer { reedPacks, buffer.getNumSamples() };
 
-    // Feed all incoming CCs, channel pressure, and master-channel pitchbend
-    // into the mod matrix / shared state before rendering voices.
+    // Read all incoming CCs, channel pressure, and master-channel pitchbend. Controller and
+    // pressure values are collected here and reach the mod matrix where they happen, between
+    // the render segments below.
+    numControls = 0;
     for (const auto meta : midi) {
         auto msg = meta.getMessage();
         const int  ch      = msg.getChannel();              // 1..16, or 0 if none
@@ -870,10 +918,11 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             }
             // 14-bit pairs (CC n + CC n+32) become one control at 14 bits; every
             // CC is still stored on its own number too (MIDI/Cc14.h).
+            // They reach the mod matrix where they happen, in the render segments below.
             if (modOK) {
                 Cc14Pairer::Out outs[2];
                 const int n = cc14.process (ch, cc, msg.getControllerValue(), outs);
-                for (int i = 0; i < n; ++i) modMatrix.setCCValue (outs[i].cc, outs[i].value);
+                for (int i = 0; i < n; ++i) pushControl (meta.samplePosition, outs[i].cc, outs[i].value);
             }
             // Has a real wind controller ever spoken on this instance? Only the
             // breath and expression CCs count — CC74 streams from any MPE
@@ -904,7 +953,7 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             }
         }
         else if (msg.isChannelPressure()) {
-            if (modOK) modMatrix.setAftertouch(static_cast<float>(msg.getChannelPressureValue()) / 127.0f);
+            if (modOK) pushControl (meta.samplePosition, -1, static_cast<float>(msg.getChannelPressureValue()) / 127.0f);
             // Pressure counts too — an MPE controller IS an expression source.
             if (msg.getChannelPressureValue() > 0)
                 sawRealExpression.store(true, std::memory_order_relaxed);
@@ -928,9 +977,9 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         // gives the same per-event accuracy as member-channel MPE pitchbend.
     }
 
-    // Resolve macro source bindings once per block, before voices render.
+    // Resolve macro source bindings before each render segment (below).
     // The choice param returns 0.0/1.0/2.0 — round before casting to int.
-    {
+    auto resolveMacros = [&] {
         // Breath macro: 0=CC, 1=Aftertouch, 2=MPE Pressure (per-voice)
         int breathSrc = pMacroBreathSrc ? static_cast<int>(std::round(pMacroBreathSrc->load())) : 0;
         if (breathSrc == 2) {
@@ -956,7 +1005,7 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         }
         // MacroPressure (2), MacroSlide (3), MacroPitchbend (4) are always per-voice;
         // their macroVoiceBacking is set correctly in ModMatrix's defaults — no action needed.
-    }
+    };
 
     // Push aux global-source CC bindings to the matrix (controller profiles).
     for (int g = 0; g < ModSlots::NumAux; ++g)
@@ -970,10 +1019,8 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     // Rig routing: a channel's note-ons sound only if its "notes" role is on.
     // Default mask 0xFFFF passes everything through unchanged (no extra copy).
     const uint16_t nmask = routeNotesMask.load (std::memory_order_relaxed);
-    if (nmask == 0xFFFF) {
-        synth.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
-    } else {
-        juce::MidiBuffer forSynth;
+    juce::MidiBuffer forSynth;
+    if (nmask != 0xFFFF) {
         for (const auto meta : midi) {
             const auto m = meta.getMessage();
             if (m.isNoteOnOrOff()) {
@@ -982,8 +1029,38 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             }
             forSynth.addEvent (m, meta.samplePosition);
         }
-        synth.renderNextBlock(buffer, forSynth, 0, buffer.getNumSamples());
     }
+    const juce::MidiBuffer& synthMidi = nmask == 0xFFFF ? midi : forSynth;
+
+    // Render in segments split at controller / channel-pressure events, so voices see
+    // breath and expression where they happen rather than the block's last value (a
+    // 30 ms tongued breath dip vanished inside one 1024-sample block). Events closer
+    // than kMinSegment to the segment start apply from that start (<= 1.5 ms early).
+    {
+        constexpr int kMinSegment = 64;
+        const int n = buffer.getNumSamples();
+        int segStart = 0;
+        auto renderSegment = [&] (int start, int len) {
+            if (len <= 0) return;
+            resolveMacros();
+            synth.renderNextBlock(buffer, synthMidi, start, len);
+        };
+        for (int e = 0; e < numControls; ++e) {
+            const auto& c = controls[(size_t) e];
+            const int pos = juce::jlimit (0, n, c.pos);
+            if (pos - segStart >= kMinSegment) { renderSegment (segStart, pos - segStart); segStart = pos; }
+            if (c.cc >= 0) modMatrix.setCCValue (c.cc, c.value);
+            else           modMatrix.setAftertouch (c.value);
+        }
+        numControls = 0;
+        renderSegment (segStart, n - segStart);
+    }
+
+    // Extra reed models: each pack adds what its models played this block, in time order from the
+    // control frames the voices posted.
+    for (auto& slot : reedPacks)
+        slot.pack->render(buffer.getWritePointer(0), buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr,
+                          buffer.getNumSamples());
 
     // ── Per-voice MPE snapshot for the per-note visualiser ─────────────────────
     for (int i = 0; i < (int) voicePtrs.size() && i < kNumVoices; ++i) {
@@ -1830,6 +1907,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout VaneProcessor::createParamet
     layout.add(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"waveguideModel", 1}, "Waveguide Model",
         vane::reedmodel::names(), vane::reedmodel::WindCore));   // WindCore unless a preset says otherwise
+    // Extra reed models built in (ReedModelPack.h) add their own parameters here.
+    for (const auto& r : vane::reedpack::registry())
+        if (r.addParameters) r.addParameters(layout);
     // A voice on the audio input articulates WindCore (docs/voice-input.md): Voice Tongue stops the
     // reed while the mouth is closed and re-attacks it at each consonant; Voice Onset Noise adds the
     // consonant's noise at those attacks (0 leaves the Chiff control as set).

@@ -8,6 +8,9 @@
 
 #include "WebVaneEditor.h"
 #include <BinaryDataWebUI.h>
+#if VANE_EXTRA_PANEL
+ #include <BinaryDataExtraPanel.h>
+#endif
 #include "../Modulation/ModSource.h"
 #include <cstring>
 
@@ -56,10 +59,14 @@ const ParamPair kParamMap[] = {
 };
 juce::String uiToApvts (const juce::String& ui) {
     for (auto& p : kParamMap) if (ui == p.ui) return p.apvts;
+    for (const auto& r : vane::reedpack::registry())   // extra reed models' own controls
+        for (const auto& k : r.panelKeys) if (ui == k.first) return k.second;
     return ui;   // pass-through (e.g. already an APVTS id)
 }
 juce::String apvtsToUi (const juce::String& apvts) {
     for (auto& p : kParamMap) if (apvts == p.apvts) return p.ui;
+    for (const auto& r : vane::reedpack::registry())
+        for (const auto& k : r.panelKeys) if (apvts == k.second) return k.first;
     return {};   // empty = not a mapped patch param
 }
 juce::var makeObj (std::initializer_list<std::pair<juce::String, juce::var>> pairs) {
@@ -168,6 +175,9 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
             { return WebVaneEditor::provideResource (path); },
             WebBrowserComponent::getResourceProviderRoot())
         .withUserScript (buildStampScript())
+       #if VANE_EXTRA_PANEL
+        .withUserScript (juce::String::fromUTF8 (ExtraPanel::panel_js, ExtraPanel::panel_jsSize))   // the extra reed models' panel
+       #endif
         .withNativeIntegrationEnabled()
        #if JUCE_MAC
         .withKeepPageLoadedWhenBrowserIsHidden()
@@ -1039,6 +1049,8 @@ void WebVaneEditor::sendInitialState()
     }
     webView.emitEventIfBrowserIsVisible ("panelStore", makeObj ({ { "data", panelStoreRead() } }));   // before the preset list
     for (auto& p : kParamMap) emitParam (p.apvts);
+    for (const auto& r : vane::reedpack::registry())
+        for (const auto& k : r.panelKeys) emitParam (k.second);
     sendSlotState();
     sendPresetList();
     sendControllerState();

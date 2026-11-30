@@ -704,3 +704,42 @@ target_link_libraries(VaneSelfTest PRIVATE
     juce::juce_data_structures juce::juce_dsp juce::juce_events
     juce::juce_graphics juce::juce_gui_basics juce::juce_gui_extra
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+# ── Extra reed models (Source/Synth/ReedModelPack.h) ──────────────────────────
+# A build can add reed models of its own after MiniSax and WindCore:
+#   cmake -B build -DVANE_EXTRA_MODELS_DIR=/path/to/folder
+# The folder's CMakeLists.txt defines an INTERFACE library named vane_extra_models whose
+# sources register a pack (vane::reedpack::Registrar); it is linked into every target
+# that builds the processor, so its registration is always compiled in. A panel.js in
+# the folder is run in the panel before the page's own scripts (it may set
+# window.VANE_MODEL_INFO, VANE_CHOICE, VANE_CTL and VANE_EXTRA; see apps/vane/index.html).
+# An INTERFACE library vane_extra_models_tests, if the folder defines one, goes into VaneSelfTest.
+# Without the option Vane has only its own models, and nothing here is built.
+set(VANE_EXTRA_MODELS_DIR "" CACHE PATH "Folder with extra reed models (a CMakeLists.txt defining vane_extra_models); empty = none")
+if(VANE_EXTRA_MODELS_DIR)
+    if(NOT EXISTS "${VANE_EXTRA_MODELS_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR "VANE_EXTRA_MODELS_DIR=${VANE_EXTRA_MODELS_DIR} has no CMakeLists.txt")
+    endif()
+    message(STATUS "Vane: extra reed models from ${VANE_EXTRA_MODELS_DIR}")
+    add_subdirectory("${VANE_EXTRA_MODELS_DIR}" "${CMAKE_BINARY_DIR}/vane-extra-models")
+    set(_vane_extra_panel FALSE)
+    if(EXISTS "${VANE_EXTRA_MODELS_DIR}/panel.js")
+        juce_add_binary_data(VaneExtraPanel HEADER_NAME BinaryDataExtraPanel.h NAMESPACE ExtraPanel
+            SOURCES "${VANE_EXTRA_MODELS_DIR}/panel.js")
+        set(_vane_extra_panel TRUE)
+    endif()
+    foreach(_t ${VANE_PLUGIN_TARGETS} VaneRenderProbe VanePerfRender VanePresetGen VanePresetExport VaneSelfTest)
+        if(TARGET ${_t})
+            target_link_libraries(${_t} PRIVATE vane_extra_models)
+            target_compile_definitions(${_t} PRIVATE VANE_HAS_EXTRA_MODELS=1)
+            if(_vane_extra_panel)
+                target_link_libraries(${_t} PRIVATE VaneExtraPanel)
+                target_compile_definitions(${_t} PRIVATE VANE_EXTRA_PANEL=1)
+            endif()
+        endif()
+    endforeach()
+    # Optional: the folder's own self tests (an INTERFACE library vane_extra_models_tests).
+    if(TARGET vane_extra_models_tests AND TARGET VaneSelfTest)
+        target_link_libraries(VaneSelfTest PRIVATE vane_extra_models_tests)
+    endif()
+endif()

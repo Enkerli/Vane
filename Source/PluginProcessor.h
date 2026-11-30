@@ -449,6 +449,23 @@ private:
     // WindCore (waveguideModel 1): its character controls, turned into settings and tables once
     // per block on the audio thread and shared by every voice's engines.
     windcore::Character windCharacter;
+    // Extra reed models (ReedModelPack.h): one pack per registration, created with the processor.
+    // packForModel / indexInPack map each waveguideModel index to its pack (null for MiniSax, WindCore).
+    struct PackSlot { std::unique_ptr<vane::reedpack::Pack> pack; int first = 0, count = 0; };
+    std::vector<PackSlot> reedPacks;
+    // This block's controller and channel-pressure values (after 14-bit pairing, cc -1 = pressure), applied
+    // in time order between render segments. A block with more than this many applies the rest at once.
+    struct ControlEvent { int pos; int cc; float value; };
+    std::array<ControlEvent, 1024> controls {};
+    int numControls = 0;
+    void pushControl (int pos, int cc, float value) noexcept {
+        if (numControls < (int) controls.size()) controls[(size_t) numControls++] = { pos, cc, value };
+        else if (cc >= 0) modMatrix.setCCValue (cc, value);
+        else modMatrix.setAftertouch (value);
+    }
+    std::array<vane::reedpack::Pack*, SynthVoice::kMaxModels> packForModel {};
+    std::array<int, SynthVoice::kMaxModels> indexInPack {};
+    std::atomic<float>* pWaveguideOnPack = nullptr;
     // Voice input: a voice on the audio input drives the Voice* mod sources and, with Voice Tongue,
     // articulates WindCore (docs/voice-input.md). Audio thread only; results are published through
     // modMatrix.voiceInput.
