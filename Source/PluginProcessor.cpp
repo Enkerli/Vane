@@ -35,6 +35,7 @@ VaneProcessor::VaneProcessor()
       presetManager(apvts),
       profileManager(apvts)
 {
+    presetManager.applyState = [this] (const juce::XmlElement& x) { loadStateXml (x); };
     // 15 voices: one per MPE member channel in the lower zone (channels 2–16).
     // MPESynthesiser has no "sound" concept — voices handle everything directly.
     //
@@ -127,6 +128,7 @@ VaneProcessor::VaneProcessor()
                 v->setUnisonParams(pUniV, pUniD, pUniW);
                 v->setUnisonHandoff(lastUnisonPhase.data(), &lastFilterRS1, &lastFilterRS2);
                 v->setWaveguideHandoff(&lastWaveguideVoice);
+                v->setTransposeParam(apvts.getRawParameterValue("transpose"));
                 v->setWaveguideModel(apvts.getRawParameterValue("waveguideModel"));
                 v->setWindCore(&windCharacter);
                 v->setMasterBendRange(&masterBendRange, &perNoteBendRange);
@@ -1165,8 +1167,20 @@ void VaneProcessor::migrateLegacyRoutingToSlots(const juce::XmlElement& xml)
 
 void VaneProcessor::setStateInformation(const void* data, int size)
 {
-    auto xml = getXmlFromBinary(data, size);
-    if (!xml || !xml->hasTagName(apvts.state.getType())) return;
+    if (auto xml = getXmlFromBinary(data, size))
+        loadStateXml(*xml);
+}
+
+// Everything a saved state brings back, whatever its route (DAW project, preset browser,
+// text or clipboard import): the parameters, then the state properties that live outside
+// them (tuning source and table, wavetable, curves, chord sequences) and the legacy
+// migrations. Loading presets used to replace the state only, so their tuning source
+// (and wavetable, curves...) were ignored until the next project load.
+void VaneProcessor::loadStateXml(const juce::XmlElement& loaded)
+{
+    if (!loaded.hasTagName(apvts.state.getType())) return;
+    juce::XmlElement copy (loaded);   // upgrade() edits it
+    juce::XmlElement* xml = &copy;
 
     vane::reedmodel::upgrade(*xml);   // the saved model's name wins over its number
     apvts.replaceState(juce::ValueTree::fromXml(*xml));
@@ -1433,6 +1447,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout VaneProcessor::createParamet
     //   2. In renderNextBlock, add it to totalSemitones (in cents / 100).
     //   3. Consider whether it should also offset baseHz before smoothedHz is set
     //      in noteStarted() so portamento and MTS are both affected.
+    // Transpose: wind controllers send WRITTEN pitch; a tenor sax sounds a major
+    // ninth lower (-14), an alto a major sixth lower (-9), a soprano a tone (-2).
+    layout.add(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{"transpose", 1}, "Transpose (semitones)", -24, 24, 0));
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"masterTune", 1}, "Master Tune (cents)",
         juce::NormalisableRange<float>(-100.0f, 100.0f), 0.0f));

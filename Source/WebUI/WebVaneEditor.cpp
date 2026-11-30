@@ -43,7 +43,7 @@ const ParamPair kParamMap[] = {
     { "WgBellBright", "waveguideBellBrightness" }, { "WgConical", "waveguideConical" },
     { "WgBreathNoise", "waveguideBreathNoise" }, { "WgGrowl", "waveguideGrowl" },
     // Model choice and WindCore character controls; keys match the WindCore panel in music-suite apps/vane/index.html.
-    { "WgModel", "waveguideModel" },
+    { "WgModel", "waveguideModel" }, { "Transpose", "transpose" },
     // A voice on the audio input articulating WindCore (docs/voice-input.md).
     { "VoiceTongue", "voiceTongue" }, { "VoiceChiff", "voiceChiff" }, { "VoiceVowel", "voiceVowel" }, { "VoiceBreath", "voiceBreath" }, { "VoiceUpper", "voiceUpper" }, { "VoicePitch", "voicePitch" }, { "VoiceTranspose", "voiceTranspose" }, { "VoicePitchBend", "voicePitchBend" }, { "VoicePitchSlew", "voicePitchSlew" }, { "VoiceMidiOut", "voiceMidiOut" },
     { "RoomMix", "roomMix" }, { "RoomSize", "roomSize" }, { "RoomTone", "roomTone" },
@@ -289,6 +289,7 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
                 owner->sendSlotState();      // patch params echo via parameterChanged
                 owner->sendControllerState(); // the preset carries its own bindings
                 owner->sendWavetableInfo (true);
+                owner->sendTuningState();     // the preset's tuning source / table
                 owner->sendPresetList();      // refresh the selected/current name
                 // Preset↔profile association: if the patch was built for a saved
                 // profile that isn't the active one, offer to apply it.
@@ -361,8 +362,7 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
             if (a.isEmpty()) return;
             if (auto x = juce::parseXML (a[0]["text"].toString()))
                 if (x->hasTagName (owner->proc.apvts.state.getType())) {
-                    vane::reedmodel::upgrade (*x);
-                    owner->proc.apvts.replaceState (juce::ValueTree::fromXml (*x));
+                    owner->proc.loadStateXml (*x);   // parameters + tuning, wavetable, curves
                     juce::MessageManager::callAsync ([owner] { owner->sendInitialState(); });
                 }
         })
@@ -450,8 +450,10 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
         })
         // ── Wavetable load (.wav) ──────────────────────────────────────────────
         .withEventListener ("loadWavetable", [owner] (const Array<var>&) {
+            // Parent = this editor: an AUv3 on iOS may not open a top-level window, so a
+            // chooser without a parent never appears there (JUCE FileChooser docs).
             owner->fileChooser = std::make_unique<juce::FileChooser> (
-                "Load wavetable (.wav)", juce::File(), "*.wav;*.WAV");
+                "Load wavetable (.wav)", juce::File(), "*.wav;*.WAV", true, false, owner);
             owner->fileChooser->launchAsync (
                 juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                 [owner] (const juce::FileChooser& fc) {
@@ -470,6 +472,42 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
                     }
                     owner->sendWavetableInfo (ok);
                     owner->fileChooser.reset();
+                });
+        })
+        // ── Preset file import (.vanepreset) ────────────────────────────────────
+        // Copies the picked file into the presets folder under its own name and loads it
+        // (parameters + tuning, wavetable, curves). Works where the clipboard is awkward:
+        // AirDrop / Files on iPadOS, Finder on macOS.
+        .withEventListener ("importPresetFile", [owner] (const Array<var>&) {
+            owner->fileChooser = std::make_unique<juce::FileChooser> (
+                "Import preset (.vanepreset)", juce::File(), "*.vanepreset;*.xml", true, false, owner);
+            owner->fileChooser->launchAsync (
+                juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                [owner] (const juce::FileChooser& fc) {
+                    const auto url = fc.getURLResult();   // security-scoped on iOS: read via the URL
+                    bool ok = false;
+                    if (! url.isEmpty()) {
+                        juce::String text;
+                        if (auto in = url.createInputStream (juce::URL::InputStreamOptions (
+                                          juce::URL::ParameterHandling::inAddress)))
+                            text = in->readEntireStreamAsString();
+                        auto xml = juce::parseXML (text);
+                        if (xml && xml->hasTagName (owner->proc.apvts.state.getType())) {
+                            const auto name = juce::File::createLegalFileName (
+                                url.getFileName().upToLastOccurrenceOf (".", false, false));
+                            auto dir = owner->proc.presetManager.getPresetsDirectory();
+                            dir.createDirectory();
+                            dir.getChildFile (name + PresetManager::fileExtension).replaceWithText (text);
+                            owner->proc.presetManager.loadPreset (name);   // applies the whole state
+                            ok = true;
+                        }
+                    }
+                    owner->fileChooser.reset();
+                    juce::MessageManager::callAsync ([owner, ok] {
+                        if (ok) { owner->sendInitialState(); owner->sendPresetList(); }
+                        owner->webView.emitEventIfBrowserIsVisible ("presetImportResult",
+                            makeObj ({ { "ok", ok } }));
+                    });
                 });
         })
         .withEventListener ("requestWavetableInfo", [owner] (const Array<var>&) {

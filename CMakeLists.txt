@@ -235,12 +235,20 @@ elseif(IS_LINUX)
         "Linux: build the headless MODEP LV2 (Raspberry Pi / PatchboxOS) instead of the default desktop WebView build" OFF)
     if(VANE_LINUX_HEADLESS)
         set(_vane_linux_formats LV2 Standalone)
+        set(_vane_linux_browser FALSE)
     else()
         set(_vane_linux_formats LV2 VST3 Standalone)
+        # NEEDS_WEB_BROWSER makes JUCE embed its small WebKit helper executable and
+        # start the WebView with fork + exec. Without it, a plug-in's WebView runs in a
+        # fork of the HOST process that never execs; when the editor closes, that child
+        # runs the host's exit handlers and hangs, and the host's main thread waits for
+        # it forever (Bitwig: "Plug-in host is not responding", state not saved).
+        set(_vane_linux_browser TRUE)
     endif()
     juce_add_plugin(Vane
         ${PLUGIN_BASE_PROPS}
         FORMATS                     ${_vane_linux_formats}
+        NEEDS_WEB_BROWSER           ${_vane_linux_browser}
         LV2_URI                     "https://enkerli.com/plugins/vane"
         COPY_PLUGIN_AFTER_BUILD     ${ENKERLI_INSTALL_PLUGINS}
     )

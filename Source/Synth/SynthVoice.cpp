@@ -169,7 +169,7 @@ void SynthVoice::noteStarted()
                 : note.pitchbend.asSignedFloat();
     masterBend = (note.midiChannel <= 1) ? 0.0f : masterShareOf(note);
 
-    baseHz    = tuning.noteToHz(note.initialNote, note.midiChannel);
+    baseHz    = tuning.noteToHz(soundingNote(note.initialNote), note.midiChannel);
     lastTuningEpoch = tuning.tuningEpoch();   // baseline for live retune (see renderNextBlock)
     // Keytrack: note pitch as a bipolar mod source, centred on C4 (MIDI 60),
     // ±48 semitones → ±1, so a route can make cutoff/etc. follow the keyboard.
@@ -612,7 +612,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
     // immediately rather than only at the next note-on.  One-block lag is fine.
     if (tuning.tuningEpoch() != lastTuningEpoch) {
         lastTuningEpoch = tuning.tuningEpoch();
-        const float newHz = tuning.noteToHz(currentlyPlayingNote.initialNote,
+        const float newHz = tuning.noteToHz(soundingNote(currentlyPlayingNote.initialNote),
                                             currentlyPlayingNote.midiChannel);
         if (newHz > 0.0f && std::isfinite(newHz)) {   // skip holes — keep sounding
             baseHz = newHz;

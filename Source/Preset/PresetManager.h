@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <functional>
 #include <map>
 
 // Saves and loads named presets to/from disk as XML files.
@@ -62,6 +63,10 @@ public:
     //     pbpaste > ~/Library/Vane/Presets/MyPreset.vanepreset
     bool importFromClipboard();
     void exportToClipboard();
+
+    // Set by the processor: applies a whole state (parameters + tuning, wavetable,
+    // curves...). Without it, loads fall back to replacing the parameter state only.
+    std::function<void (const juce::XmlElement&)> applyState;
 
 private:
     juce::AudioProcessorValueTreeState& apvts;
