@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <functional>
+#include <map>
 
 // Saves and loads named presets to/from disk as XML files.
 //
@@ -34,6 +35,12 @@ public:
 
     juce::File getPresetsDirectory() const;
 
+    // What the panel's Sounds list needs to sort and describe a preset without loading it: its
+    // controller, mono or poly, reed model or wavetable, voice input, tuning source. Read from the
+    // file and kept until the file changes.
+    juce::var getPresetFacts(const juce::String& name) const;
+    static juce::var factsFromState(const juce::XmlElement& state);
+
     // The name of the last saved/loaded preset.  Falls back to the persisted
     // "presetName" state property so it survives a fresh instance (DAW reload),
     // where the member starts empty.
@@ -64,4 +71,6 @@ public:
 private:
     juce::AudioProcessorValueTreeState& apvts;
     juce::String currentPresetName;
+    struct Facts { juce::Time when; juce::var facts; };
+    mutable std::map<juce::String, Facts> factsCache;   // message thread only
 };

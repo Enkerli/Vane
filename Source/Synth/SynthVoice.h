@@ -282,6 +282,12 @@ public:
     float meterPressure()  const { return pressure; }    // 0..1 (MPE Z)
     float meterSlide()     const { return slide; }       // 0..1 (CC74 / Y)
     float meterBend()      const { return juce::jlimit(-1.0f, 1.0f, pitchbend + masterBend); }   // -1..1 (X), the master channel's share included
+    // The same bend in semitones, at the range this note bends by (the MPE range on a member channel, the
+    // standard range on channel 1 or a standard controller's channel), the master channel's share included.
+    float meterBendSemis() const {
+        const float stdRange = paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f;
+        const float range = isStandardChannel(currentlyPlayingNote.midiChannel) ? stdRange : (paramPBRange ? paramPBRange->load() : 48.0f);
+        return pitchbend * range + masterBend * stdRange; }
     float meterVelocity()  const { return velocity; }    // 0..1
     float meterMorph()     const { return activeMorphForMeter; }  // live morph 0..1
 

@@ -23,6 +23,8 @@ const ParamPair kParamMap[] = {
     { "VowelEn", "vowelEnable" }, { "Vowel",   "vowelPos"    }, { "VowFront","vowelFront"  },
     { "VowRound","vowelRound"  }, { "VowelAmt","vowelAmount" }, { "VowelBite","vowelReso"  },
     { "VowelMove","vowelMove"  }, { "VowelMode","vowelMode"   },
+    { "PBRange", "pitchbendRange" }, { "PBRangeStd", "nonMPEPBRange" },
+    { "KeepCC", "keepCC" },
     { "Glide",   "glideTime"   }, { "GlideMode","glideMode"  }, { "GlideCurve","glideCurve" },
     { "MasterTune","masterTune"}, { "monoMode","monoMode"    },
     { "UniVox",  "unisonVoices"}, { "UniDet","unisonDetune"  }, { "UniWid","unisonWidth" },
@@ -111,6 +113,18 @@ WebVaneEditor::provideResource (const juce::String& path)
  * binary and its UI rejected a string the engine parsed; nothing on screen said
  * so, and it cost hours.
  */
+static juce::File panelStoreFile()
+{
+    auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Vane");
+    dir.createDirectory();
+    return dir.getChildFile ("Panel.json");
+}
+static juce::var panelStoreRead()
+{
+    auto v = juce::JSON::parse (panelStoreFile());
+    return v.isObject() ? v : juce::var (new juce::DynamicObject());
+}
+
 static juce::String buildStampScript()
 {
     const auto self = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
@@ -250,6 +264,16 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
         .withEventListener ("chordResetRotation", [owner] (const Array<var>&) {
             owner->proc.resetChordRotation();
         })
+        // ── The panel's own memory (favourites, recent Sounds, sets, descriptions): a file beside the
+        // presets, so it survives the host reloading the page and is shared by every host.
+        .withEventListener ("panelStoreSet", [] (const Array<var>& a) {
+            if (a.isEmpty()) return;
+            const auto key = a[0]["key"].toString();
+            if (key.isEmpty() || ! key.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")) return;
+            auto all = panelStoreRead();
+            if (auto* o = all.getDynamicObject()) o->setProperty (key, a[0]["value"]);
+            panelStoreFile().replaceWithText (juce::JSON::toString (all));
+        })
         .withEventListener ("presetLoad", [owner] (const Array<var>& a) {
             if (a.isEmpty()) return;
             const int id = static_cast<int> (a[0]["id"]);
@@ -301,6 +325,32 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
             }
         })
         .withEventListener ("panic",        [owner] (const Array<var>&) { owner->proc.panic(); })
+        // ── Takes: keep the last phrase (or seconds), list them, open one, show its folder ──
+        .withEventListener ("keep", [owner] (const Array<var>& a) {
+            const double secs = a.isEmpty() ? 0.0 : (double) a[0].getProperty ("seconds", 0.0);
+            owner->proc.keepTake (secs);
+        })
+        .withEventListener ("requestTakes", [owner] (const Array<var>&) {
+            owner->webView.emitEventIfBrowserIsVisible ("takes", makeObj ({ { "takes", vane::TakeKeeper::list() } }));
+        })
+        .withEventListener ("openTake", [owner] (const Array<var>& a) {
+            if (a.isEmpty()) return;
+            // "file": one of the take's Sounds (sounds/...), else the one it starts with; never outside the take
+            const juce::File dir (a[0]["path"].toString());
+            auto rel = a[0].getProperty ("file", "take.vanepreset").toString();
+            if (rel.contains ("..") || ! rel.endsWith (".vanepreset")) rel = "take.vanepreset";
+            const juce::File f = dir.getChildFile (rel);
+            if (auto x = juce::parseXML (f)) {
+                juce::MemoryBlock mb; juce::AudioProcessor::copyXmlToBinary (*x, mb);
+                owner->proc.setStateInformation (mb.getData(), (int) mb.getSize());   // the take's Sound, as it was
+                juce::MessageManager::callAsync ([owner] { owner->sendInitialState(); });
+            }
+        })
+        .withEventListener ("revealTake", [owner] (const Array<var>& a) {
+            if (a.isEmpty()) return;
+            const juce::File d (a[0]["path"].toString());
+            if (d.isDirectory()) d.getChildFile ("take.wav").revealToUser();
+        })
         // Portable text export/import of the CURRENT patch (full APVTS state).
         .withEventListener ("requestExport", [owner] (const Array<var>&) {
             auto state = owner->proc.apvts.copyState();
@@ -550,6 +600,11 @@ WebVaneEditor::WebVaneEditor (VaneProcessor& p)
             listenedParams.add (pwid->paramID);
         }
 
+    // A take written (from the panel or the Keep CC): tell the panel.
+    juce::Component::SafePointer<WebVaneEditor> safe (this);
+    proc.onTakeKept = [safe] (juce::var take) {
+        if (safe != nullptr) safe->webView.emitEventIfBrowserIsVisible ("takeKept", makeObj ({ { "take", take } })); };
+
     juce::MessageManager::callAsync ([this] { navigateIfNeeded(); });
     // WebKitGTK on a Pi4 is CPU-heavy; half the UI telemetry rate on Linux to
     // leave DSP headroom (still smooth enough for meters/stage).  Apple WKWebView
@@ -564,6 +619,7 @@ WebVaneEditor::WebVaneEditor (VaneProcessor& p)
 WebVaneEditor::~WebVaneEditor()
 {
     stopTimer();
+    proc.onTakeKept = nullptr;
     for (const auto& id : listenedParams)
         proc.apvts.removeParameterListener (id, this);
 }
@@ -654,6 +710,7 @@ void WebVaneEditor::timerCallback()
                 { "pressure", m.pressure.load() },
                 { "slide",    m.slide.load() },
                 { "bend",     m.bend.load() },
+                { "bendSt",   m.bendSemis.load() },   // semitones: "hz" is the note without its bend
                 { "vel",      m.velocity.load() },
             }));
         }
@@ -959,7 +1016,11 @@ void WebVaneEditor::sendPresetList()
 {
     auto names = proc.presetManager.getPresetNames();
     juce::Array<juce::var> arr;
-    for (auto& n : names) arr.add (makeObj ({ { "name", n }, { "ctrl", "" }, { "scale", "" } }));
+    for (auto& n : names)
+    {
+        const auto facts = proc.presetManager.getPresetFacts (n);
+        arr.add (makeObj ({ { "name", n }, { "ctrl", facts.getProperty ("ctrl", "") }, { "scale", "" }, { "facts", facts } }));
+    }
     const auto cur = proc.presetManager.getCurrentPresetName();
     const int  sel = names.indexOf (cur);   // -1 if unsaved / not found — do NOT default to 0
     webView.emitEventIfBrowserIsVisible ("presetList",
@@ -976,6 +1037,7 @@ void WebVaneEditor::sendInitialState()
         for (const auto& n : m->choices) names.add (n);
         webView.emitEventIfBrowserIsVisible ("reedModels", makeObj ({ { "names", juce::var (names) } }));
     }
+    webView.emitEventIfBrowserIsVisible ("panelStore", makeObj ({ { "data", panelStoreRead() } }));   // before the preset list
     for (auto& p : kParamMap) emitParam (p.apvts);
     sendSlotState();
     sendPresetList();
