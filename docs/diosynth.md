@@ -46,9 +46,23 @@ Install by copying the `.vanepreset` files to `~/Library/Vane/Presets/` on macOS
 folder under the user application data directory elsewhere (`~/.config` on Linux,
 `AppData/Roaming` on Windows).
 
-## Smoother breath
+## Smoother breath: Flue in front
 
-The Dio's breath steps are audible on breath-to-filter patches. Put the
-suite's **Breath Router** (`music-suite/examples/breath-router`) between the Dio
-and Vane: Diosynth preset, output a 14-bit CC2 destination to an IAC bus, and
-point Vane at that bus. Its key delay can also hold back finger-transition flubs.
+The Dio's breath steps are audible on breath-to-filter patches. The simplest fix is
+**[Flue](https://github.com/Enkerli/Flue)**, the breath and bite MIDI effect (AU MIDI FX, VST3, CLAP),
+on the same track as Vane and before it (Logic: the MIDI FX slot; Bitwig: a note FX before the
+instrument). It starts on its Diosynth preset:
+- **Breath:** smoothed and dequantized, then sent as 14-bit CC2 (Vane reads it as one control).
+- **The CC11 copy:** dropped, so Expression routes can stay as they are.
+- **Fingering flubs:** held back by the key delay (30 ms is a good start), with legato kept legato.
+- **Bite:** shaped into pitch bend, with a rest point, deadzone, curve and range. Use range 2 to match Vane's 2 st for standard controllers.
+
+A session that worked (Bitwig, 2026-11-29) used these Flue settings:
+- key delay 30 ms, flubs under 40 ms;
+- bend ±1.3 st, deadzone 0.175, curve 2.65.
+
+Without a plugin host, the suite's **Breath Router** page (`music-suite/examples/breath-router`) does the
+same between the Dio and an IAC bus. Flue's panel *is* that page.
+
+The Dio's MIDI channel is set on the instrument. It was measured on 5, then seen on 1, so the rig's
+**ch any** is the safe choice.
