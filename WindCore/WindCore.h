@@ -536,7 +536,7 @@ private:
             if (tongue > 0.5f) slurPhase = 0;      // a slur: the breath gives for a moment
             if (tongue > 0.5f && p.keyNoise > 0) { burstT = 0; burstAmp = p.keyNoise; burstTau = 0.6f * p.chiffTime; }
         }
-        taps[best].note = note; taps[best].target = 1; taps[best].d = -1;
+        taps[best].note = note; taps[best].target = 1; taps[best].d = -1; taps[best].dInc = 0;   // placed at the next control: unread till then
         curTap = best; noteAge = 0;
     }
 
@@ -570,13 +570,13 @@ private:
         {
             float ssum = 0;
             for (auto& t : taps)
-                if (t.g > 0)
+                if (t.g > 0 && t.d >= 0)  // (a tap just keyed has no delay until the next control: not read)
                 {
                     const float s = t.g / gsum, sm = s * s * (3 - 2 * s); // smooth share
                     pin += sm * readTap (t.d);
                     ssum += sm;
                 }
-            pin /= ssum;
+            if (ssum > 0) pin /= ssum;
         }
         lp1 += lpA * (pin - lp1);
         const float refl = b0 * lp1 + bz1;
