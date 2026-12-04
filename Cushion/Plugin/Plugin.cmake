@@ -50,7 +50,7 @@ juce_add_plugin(Cushion
     FORMATS                     ${_cushion_formats}
     COPY_PLUGIN_AFTER_BUILD     ${ENKERLI_INSTALL_PLUGINS})
 
-target_sources(Cushion PRIVATE Plugin/CushionProcessor.cpp)
+target_sources(Cushion PRIVATE Plugin/CushionProcessor.cpp Plugin/CushionEditor.cpp)
 target_include_directories(Cushion PRIVATE Plugin)
 target_compile_definitions(Cushion PUBLIC
     JUCE_WEB_BROWSER=0
@@ -76,3 +76,10 @@ target_compile_definitions(cushion-hostcheck PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0)
 target_link_libraries(cushion-hostcheck PRIVATE juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
+
+# cushion-snapshot: the panel drawn to a PNG (for the docs, and to look at it without a host)
+juce_add_console_app(cushion-snapshot PRODUCT_NAME "cushion-snapshot")
+target_sources(cushion-snapshot PRIVATE Plugin/Snapshot.cpp Plugin/CushionProcessor.cpp Plugin/CushionEditor.cpp)
+target_include_directories(cushion-snapshot PRIVATE Plugin)
+target_compile_definitions(cushion-snapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(cushion-snapshot PRIVATE cushion_core juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags)

@@ -6,6 +6,7 @@
 //   - mix 0 passes the input untouched
 //   - the state saved and restored brings the parameters back (VST3; in LV2 the host keeps them)
 //   - mono in, stereo out works (where the host offers that layout)
+//   - the panel opens (where there is a display)
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <cstdio>
@@ -158,6 +159,23 @@ int main (int argc, char** argv)
     }
     else
         std::printf ("     (the host format offers no mono-in layout here; not checked)\n");
+
+    // the panel, where there is a display (CI runs this under xvfb-run). Not for LV2: JUCE's LV2 *host* stops
+    // with an X error (BadAtom in X_ChangeProperty) before the plugin's own UI code runs, on Xvfb at least. The
+    // same LV2 panel opens in jalv, a real LV2 host (README, "The panel").
+    const bool display = juce::SystemStats::getEnvironmentVariable ("DISPLAY", {}).isNotEmpty()
+                         || ! juce::SystemStats::getOperatingSystemName().startsWithIgnoreCase ("Linux");
+    if (desc.pluginFormatName == "LV2")
+        std::printf ("     (LV2: the panel is not opened by JUCE's LV2 host; check it in jalv)\n");
+    else if (display)
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditorAndMakeActive());
+        const bool shown = ed != nullptr && ed->getWidth() >= 600 && ed->getHeight() >= 300;
+        check (shown, "the panel opens (" + (ed ? juce::String (ed->getWidth()) + " x " + juce::String (ed->getHeight()) : juce::String ("none")) + ")");
+        if (ed) p->editorBeingDeleted (ed.get());
+    }
+    else
+        std::printf ("     (no display: the panel is not opened; run under xvfb-run to check it)\n");
 
     p->releaseResources();
     std::printf (fails ? "cushion-hostcheck: %d failures\n" : "cushion-hostcheck: ok\n", fails);

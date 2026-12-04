@@ -1,4 +1,5 @@
 #include "CushionProcessor.h"
+#include "CushionEditor.h"
 
 namespace
 {
@@ -139,7 +140,7 @@ void CushionProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
 juce::AudioProcessorEditor* CushionProcessor::createEditor()
 {
-    return new juce::GenericAudioProcessorEditor (*this);
+    return new CushionEditor (*this);
 }
 
 void CushionProcessor::getStateInformation (juce::MemoryBlock& dest)

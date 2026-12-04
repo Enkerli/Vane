@@ -1,6 +1,6 @@
 #pragma once
-// Cushion, the plugin: the reverb in Source/CushionReverb.h behind an AudioProcessorValueTreeState, with JUCE's
-// generic editor for now (one slider per parameter). Every parameter's name and label is plain ASCII (Vane's
+// Cushion, the plugin: the reverb in Source/CushionReverb.h behind an AudioProcessorValueTreeState, with its own
+// panel (CushionEditor.h). Every parameter's name and label is plain ASCII (Vane's
 // rule, CLAUDE.md: a DAW shows these in automation lanes, and JUCE asserts on non-ASCII literals).
 #include "CushionReverb.h"
 
@@ -37,9 +37,11 @@ public:
 
     juce::AudioProcessorValueTreeState state;
 
+    // the parameters as the core takes them (the panel's displays read them too)
+    cushion::Params readParams() const;
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
-    cushion::Params readParams() const;
 
     cushion::Reverb reverb;
     cushion::Params last;        // what the reverb was last given (setParams only on a change: SIZE, PRE-DELAY

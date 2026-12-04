@@ -7,7 +7,7 @@
 #   cmake -S Cushion -B Cushion/build-plugin -DCUSHION_PLUGIN=ON && cmake --build Cushion/build-plugin
 #   Cushion/build-plugin/cushion-hostcheck_artefacts/Release/cushion-hostcheck <the built Cushion.vst3 or .lv2>
 cmake_minimum_required(VERSION 3.22)
-project(Cushion VERSION 0.1.0 LANGUAGES C CXX)
+project(Cushion VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED YES)

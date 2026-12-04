@@ -194,6 +194,64 @@ The same measures, the default IR (`cushion-measure`; `--wav DIR` writes each on
 | Schroeder 1962 | 1.10 / 1.07 | 1.14 | never | 20.7 / 20.7 | 1.00 (mono) | 0.0001% |
 | Noise (the control) | 1.10 | 1.17 | 0 / 0 ms | 0.0 / 0.0 | 0.00 | — |
 
+## The panel
+
+![Cushion's panel at its defaults](media/panel.png)
+
+The panel's job is the suite's question: can a player answer "why did it do that?" Every knob is still there and
+still a plain DAW parameter. The panel puts them in four groups by what they change, and adds two displays of the
+room the knobs made.
+
+**The groups.**
+- **ROOM** (Size, Room, Pre-delay) changes where the sound is: how far apart the surfaces are, which room of the
+  same kind, and how long before anything comes back.
+- **DECAY** (Decay, Low Decay, Warmth) changes how long it lingers, per band.
+- **REFLECTIONS** (Early, Diffusion) changes the first 90 ms.
+- **SPACE** (Motion, Width, Tone) changes how the tail moves and spreads, and its colour.
+- **Mix** has a well of its own: it is the knob most often reached for.
+
+**Decay across frequency** (top left). The blue line is the room's decay time from 60 Hz to 16 kHz. It is computed
+from the lines' actual attenuation filters, averaged over the 64 lines, so it shows what was built rather than what
+was asked for. The amber dots are what the knobs aim at:
+- LOWS at 90 Hz (Decay × Low Decay);
+- MIDS at 707 Hz (Decay);
+- HIGHS at 3 kHz and AIR at 10 kHz (Warmth).
+
+Where the line passes near the dots, the room does what the knobs say. The shelves are first order, so the line
+bends between the dots instead of stepping. That smooth bend is the material's slow roll-off the brief asks for.
+
+**Early reflections and the tail** (bottom left). Each early reflection is a stem: left above the line, right below,
+height as the square root of its gain (so the quiet ones stay visible). The three groups are drawn from pale to
+amber, because Warmth darkens the later ones more (more bounces on fabric). The colours are fixed; only the stems'
+times and heights follow the knobs. The bracket at the start is the pre-delay. The dashed line marks when the tail's first echo can
+arrive (pre-delay plus the shortest line), and the wash after it stands for the tail. Turning Diffusion smears
+nothing here, since the stems are the taps before the diffusers. Size spreads them out; Room deals a new set.
+
+![The same panel with a bigger, longer, darker room](media/panel-big-room.png)
+
+*Size 90%, Decay 2.4 s, Low Decay 0.8×, Warmth 85%, Pre-delay 20 ms. The decay curve rises and its high end falls
+further below the mids; the reflections spread to 160 ms and start later.*
+
+**How the displays stay safe.** They read a second `cushion::Reverb`, built on the message thread from the same
+parameters, 15 times a second and only when a parameter changed. The reverb the audio thread runs is never touched,
+so drawing cannot glitch the sound. The cost is one more room built per change (`prepare` allocates), off the audio
+thread.
+
+**Small things.**
+- A line along the bottom says what the control under the pointer does.
+- Double-clicking a knob returns it to its default; Shift-drag gives fine steps.
+- The window scales from 75% to 150% with a fixed aspect.
+- The colours are the suite's warm dark tokens: blue for values, amber for what Warmth shapes.
+- All text is ASCII (Vane's CLAUDE.md).
+
+**Checked.**
+- `cushion-hostcheck` opens the VST3's panel under Xvfb (CI does this).
+- `cushion-snapshot` draws the panel to a PNG at any parameter values (CI uploads one per run; the images above
+  come from it).
+- The LV2 panel is not opened by the host check. JUCE's LV2 host stops with an X error (BadAtom) before the plugin's
+  UI code runs. The same LV2 panel opens and draws in jalv, a real LV2 host, under a dummy JACK server.
+- The panel has not yet been seen on macOS or Windows, or at a real display's scaling.
+
 ## Listening: what the numbers cannot settle
 
 The measures say Cushion's tail is smooth by two proxies, decays on target, and leaves a tuned note alone. They do
@@ -235,4 +293,5 @@ validation of the proxy.
 | `Source/Analysis.h` | the measures (tools and tests only) |
 | `cli/cushion_measure.cpp` | the candidates measured, the sweeps, the IRs (`--wav DIR`, `--sweep`) |
 | `tests/cushion_tests.cpp` | the checks: bypass, stability, determinism, decay on target, one slope, dense soon, no ringing, in tune, width |
-| `Plugin/` | the JUCE audio effect |
+| `Plugin/` | the JUCE audio effect, its panel (`CushionEditor`), the host check, the snapshot tool |
+| `docs/media/` | the panel's snapshots |

@@ -28,13 +28,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev \
-            libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev ninja-build
+            libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev ninja-build xvfb
       - name: Build the plugin (VST3, LV2) and the host check
         run: |
           cmake -S Cushion -B Cushion/build-plugin -G Ninja -DCMAKE_BUILD_TYPE=Release -DCUSHION_PLUGIN=ON -DENKERLI_INSTALL_PLUGINS=OFF
-          cmake --build Cushion/build-plugin --target Cushion_VST3 Cushion_LV2 cushion-hostcheck
+          cmake --build Cushion/build-plugin --target Cushion_VST3 Cushion_LV2 cushion-hostcheck cushion-snapshot
       - name: Load it as a host would
         run: |
           H=Cushion/build-plugin/cushion-hostcheck_artefacts/Release/cushion-hostcheck
-          $H Cushion/build-plugin/Cushion_artefacts/Release/VST3/Cushion.vst3
-          $H Cushion/build-plugin/Cushion_artefacts/Release/LV2/Cushion.lv2
+          xvfb-run -a $H Cushion/build-plugin/Cushion_artefacts/Release/VST3/Cushion.vst3
+          xvfb-run -a $H Cushion/build-plugin/Cushion_artefacts/Release/LV2/Cushion.lv2
+      - name: Draw the panel
+        run: xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot cushion-panel.png 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cushion-panel
+          path: cushion-panel.png

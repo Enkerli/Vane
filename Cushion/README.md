@@ -9,9 +9,31 @@ lows don't boom, and no single resonance rings out. A cushion for the sound, the
 - [docs/DESIGN.md](docs/DESIGN.md): the brief read as goals, the signal path, what is measured, how the
   measurements chose the voicing, the results against reference reverbs, and a listening plan.
 
-**Status: 0.1.0.** The core, its measurements and tests, and a plugin with JUCE's generic editor are done. **It has
-not been judged by ear yet.** The measures say the tail is smooth, decays on target and leaves a tuned note alone.
-Whether it sounds like the room is the next question (DESIGN.md, "Listening").
+**Status: 0.2.0.** Done:
+- the core, with its measurements and tests;
+- the plugin, with its own panel.
+
+**It has not been judged by ear yet.** The measures say the tail is smooth, decays on target and leaves a tuned note
+alone. Whether it sounds like the room is the next question (DESIGN.md, "Listening").
+
+## The panel
+
+![Cushion's panel](docs/media/panel.png)
+
+The knobs sit in four groups by what they change:
+- ROOM: where the sound is;
+- DECAY: how long it lingers, per band;
+- REFLECTIONS: the first 90 ms;
+- SPACE: how the tail moves and spreads.
+
+Mix has its own big knob. Two displays show the room the knobs made:
+- **Decay across frequency**: the room's decay time from 60 Hz to 16 kHz (blue), computed from the filters actually
+  built, against what Decay, Low Decay and Warmth aim at (amber dots).
+- **Early reflections and the tail**: each reflection as a stem (left above, right below), the pre-delay, and when
+  the tail starts.
+
+A line at the bottom says what the control under the pointer does. Double-click a knob for its default; Shift-drag
+for fine steps. The window scales from 75% to 150%. DESIGN.md, "The panel", has more.
 
 ## The knobs
 
@@ -59,8 +81,25 @@ would and checks it:
 Cushion/build-plugin/cushion-hostcheck_artefacts/Release/cushion-hostcheck Cushion/build-plugin/Cushion_artefacts/Release/VST3/Cushion.vst3
 ```
 
-CI (`.github/workflows/cushion.yml`) runs the tests and the measurements, builds the Linux plugin and runs the host
-check on its VST3 and LV2. macOS has not been built yet.
+On Linux the panel needs a display: run the host check under `xvfb-run -a` to open it (VST3).
+`cushion-snapshot` draws the panel to a PNG, at any parameter values:
+
+```sh
+xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot panel.png 2 decay=2.4 warmth=0.85
+```
+
+The LV2 panel is not opened by the host check, because JUCE's LV2 host fails on Xvfb before the plugin's code runs.
+To see the LV2 panel in a real host, use jalv. Copy `Cushion.lv2` into `~/.lv2`, start `jackd -d dummy`, and run
+`jalv.gtk3 https://enkerli.com/plugins/cushion`. Remove the copy afterwards: with two copies, the host check finds
+neither.
+
+CI (`.github/workflows/cushion.yml`) does the following:
+- runs the tests and the measurements;
+- builds the Linux plugin;
+- runs the host check on its VST3 and LV2 (the VST3's panel included);
+- uploads a snapshot of the panel.
+
+macOS has not been built yet.
 
 ## Listening to the impulse responses
 
@@ -85,5 +124,5 @@ can load them to compare versions on real recordings:
 | `Source/Analysis.h` | the measures (decay times, echo density, ringing, pitch spread, correlation) |
 | `cli/cushion_measure.cpp` | measurements, sweeps, impulse responses |
 | `tests/cushion_tests.cpp` | the core's checks |
-| `Plugin/` | the JUCE plugin (`CushionProcessor`), its CMake (`Plugin.cmake`), the host check |
-| `docs/` | LITERATURE.md, DESIGN.md |
+| `Plugin/` | the JUCE plugin (`CushionProcessor`), its panel (`CushionEditor`), its CMake (`Plugin.cmake`), the host check, the snapshot tool |
+| `docs/` | LITERATURE.md, DESIGN.md, and `media/` (the panel's snapshots) |

@@ -329,6 +329,35 @@ public:
     int lineCount() const { return nLines; }
     int lineLength (int k) const { return (int) lenTarget[k]; }
 
+    // (displays, tools; not real-time) what the room is, read back from what was built:
+    // the decay time (T60, s) at a frequency, from each line's actual loss per pass, averaged over the lines
+    float decayAt (float hz) const
+    {
+        double sum = 0;
+        for (int k = 0; k < nLines; ++k)
+        {
+            float g = gMid[k];
+            for (const auto& s : att[k]) g *= s.magnitude (hz, fs);
+            const float db = 20.0f * std::log10 (std::max (g, 1e-9f));
+            sum += db < 0 ? -60.0 * (double) lenTarget[k] / (double) fs / (double) db : 100.0;
+        }
+        return (float) (sum / std::max (1, nLines));
+    }
+    // the early reflections: how many a side, and each one's time (ms, after the input), gain and group (0..2)
+    int earlyCount() const { return nTaps; }
+    void earlyTap (int side, int t, float& ms, float& gain, int& group) const
+    {
+        const Tap& tp = taps[side & 1][std::clamp (t, 0, nTaps - 1)];
+        ms = 1000.0f * (float) tp.delay / fs; gain = tp.gain; group = tp.group;
+    }
+    // when the tail's first echoes arrive (ms, after the input): the shortest line, after the pre-delay
+    float tailStartMs() const
+    {
+        float shortest = 1e9f;
+        for (int k = 0; k < nLines; ++k) shortest = std::min (shortest, lenTarget[k]);
+        return 1000.0f * ((float) preSamples + shortest) / fs;
+    }
+
 private:
     struct Tap { int delay = 0; float gain = 0; uint8_t side = 0, group = 0; };
 
