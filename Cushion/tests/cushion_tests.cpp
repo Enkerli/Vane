@@ -1,0 +1,171 @@
+// Cushion's checks: what must hold whatever the ear decides (bypass, stability, determinism, decay times
+// on target, a single slope, dense soon, no ringing beyond noise's, a tuned note left in tune, a wide tail).
+// The thresholds and what they stand for: docs/DESIGN.md, "What is measured".
+#include "Analysis.h"
+#include "CushionReverb.h"
+
+#include <cstdio>
+#include <vector>
+#if defined(__SSE__) || defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
+
+using namespace cushion;
+
+static int fails = 0;
+#define CHECK(c, ...) do { if (! (c)) { ++fails; std::printf ("FAIL %s:%d: ", __FILE__, __LINE__); std::printf (__VA_ARGS__); std::printf ("\n"); } } while (0)
+
+static constexpr double kFs = 48000;
+
+static std::vector<float> impulse (const Params& p, double seconds, std::vector<float>* right = nullptr)
+{
+    Reverb r;
+    r.prepare (kFs);
+    Params q = p; q.mix = 1;
+    r.setParams (q); r.reset();
+    const size_t n = (size_t) (seconds * kFs);
+    std::vector<float> in (n, 0.0f), L (n), R (n);
+    in[0] = 1;
+    for (size_t s = 0; s < n; s += 512)
+    {
+        const int k = (int) std::min ((size_t) 512, n - s);
+        r.process (in.data() + s, in.data() + s, L.data() + s, R.data() + s, k);
+    }
+    if (right) *right = R;
+    return L;
+}
+
+static void bypass()
+{
+    Reverb r; r.prepare (kFs);
+    Params p; p.mix = 0; r.setParams (p); r.reset();
+    std::vector<float> in (1000), L (1000), R (1000);
+    for (size_t i = 0; i < in.size(); ++i) in[i] = (float) ((i * 7919) % 101) / 50.0f - 1.0f;
+    r.process (in.data(), in.data(), L.data(), R.data(), 1000);
+    bool same = true;
+    for (size_t i = 0; i < in.size(); ++i) same = same && L[i] == in[i] && R[i] == in[i];
+    CHECK (same, "mix 0 passes the input untouched");
+}
+
+static void stable()
+{
+    for (float decay : { 0.2f, 1.1f, 4.0f })
+        for (float motion : { 0.0f, 1.0f })
+        {
+            Params p; p.decay = decay; p.motion = motion; p.low = 1.5f; p.warmth = 0.0f;
+            const auto h = impulse (p, decay * 2.5 + 1.0);
+            double head = 0, end = 0;
+            bool finite = true;
+            for (size_t i = 0; i < h.size(); ++i)
+            {
+                finite = finite && std::isfinite (h[i]);
+                if (i < (size_t) (0.2 * kFs)) head += (double) h[i] * h[i];
+                if (i >= h.size() - (size_t) (0.2 * kFs)) end += (double) h[i] * h[i];
+            }
+            const double db = 10 * std::log10 (std::max (end, 1e-30) / head);
+            CHECK (finite && db < -40, "decay %.1f s, motion %.0f: the last 0.2 s at %.1f dB of the first", decay, motion, db);
+        }
+}
+
+static void deterministic()
+{
+    Params a; a.seed = 3;
+    const auto h1 = impulse (a, 0.5), h2 = impulse (a, 0.5);
+    CHECK (h1 == h2, "the same seed, the same room");
+    Params b = a; b.seed = 4;
+    const auto h3 = impulse (b, 0.5);
+    CHECK (h1 != h3, "another seed, another room");
+}
+
+static void decayOnTarget()
+{
+    Params p;   // the defaults
+    const auto h = impulse (p, 3.5);
+    Reverb r; r.prepare (kFs); r.setParams (p);
+    float tl, tm, th, ta; r.decayTimes (tl, tm, th, ta);
+    const double m = analysis::decayOf (analysis::octaveBand (h, 707, kFs), kFs).t30;
+    const double lo = analysis::decayOf (analysis::octaveBand (h, 125, kFs), kFs).t30;
+    const double hi4 = analysis::decayOf (analysis::octaveBand (h, 4000, kFs), kFs).t30;
+    CHECK (std::fabs (m / tm - 1) < 0.15, "mids: %.2f s, aimed at %.2f", m, tm);
+    CHECK (std::fabs (lo / tl - 1) < 0.2, "lows: %.2f s, aimed at %.2f", lo, tl);
+    CHECK (hi4 < 0.8 * m, "the highs die sooner (warmth): 4 kHz %.2f s, mids %.2f", hi4, m);
+}
+
+static void oneSlope()   // "the sound doesn't die that quickly": the early decay no faster than the late one
+{
+    Params p;
+    const auto h = impulse (p, 3.5);
+    const auto d = analysis::decayOf (analysis::octaveBand (h, 707, kFs), kFs);
+    CHECK (d.edt > 0.8 * d.t30 && d.edt < 1.2 * d.t30, "EDT %.2f s against T30 %.2f s", d.edt, d.t30);
+}
+
+static void denseSoon()   // a small room's reflections fuse quickly: no sputter
+{
+    Params p;
+    auto h = impulse (p, 1.0);
+    size_t first = 0;
+    while (first < h.size() && std::fabs (h[first]) < 1e-6f) ++first;
+    const auto ned = analysis::echoDensity (std::vector<float> (h.begin() + (long) first, h.end()), kFs);
+    const double t = analysis::densityTime (ned, 0.7);
+    CHECK (t >= 0 && t < 80, "echo density 0.7 at %.0f ms after the first arrival", t);
+}
+
+static void notRinging()   // over four rooms (seeds) and two windows of the tail
+{
+    double a = 0, b = 0;
+    for (uint32_t seed = 1; seed <= 4; ++seed)
+    {
+        Params p; p.seed = seed;
+        const auto h = impulse (p, 2.0);
+        a += analysis::ringing (h, kFs, 0.15, 0.65).per10k / 4;
+        b += analysis::ringing (h, kFs, 0.65, 1.15).per10k / 4;
+    }
+    CHECK (a < 5.0 && b < 5.0, "the tail: %.1f and %.1f bins in 10,000 more than 10 dB over their neighbourhood (noise: 0.45)", a, b);
+}
+
+static void inTune()
+{
+    Reverb r; r.prepare (kFs);
+    Params p; p.mix = 1; p.motion = 1; r.setParams (p); r.reset();
+    const size_t n = (size_t) (4 * kFs);
+    std::vector<float> in (n), L (n), R (n);
+    for (size_t i = 0; i < n; ++i) in[i] = 0.3f * (float) std::sin (2 * 3.14159265358979 * 440.0 * (double) i / kFs);
+    for (size_t s = 0; s < n; s += 512)
+        r.process (in.data() + s, in.data() + s, L.data() + s, R.data() + s, (int) std::min ((size_t) 512, n - s));
+    std::vector<float> steady (L.begin() + (long) (1.5 * kFs), L.end());
+    const double spread = analysis::pitchSpread (steady, kFs, 440.0);
+    CHECK (spread < 0.01, "a 440 Hz sine at full motion: %.3f%% of its energy more than 2 Hz away", 100 * spread);
+}
+
+static void decorrelated()
+{
+    // at full WIDTH (at 0.8, the default, the side is scaled and the correlation is (1 - 0.64) / (1 + 0.64),
+    // 0.22, by design), over four rooms
+    double worst = 0;
+    for (uint32_t seed = 1; seed <= 4; ++seed)
+    {
+        Params p; p.width = 1; p.seed = seed;
+        std::vector<float> R;
+        const auto L = impulse (p, 1.0, &R);
+        worst = std::max (worst, std::fabs (analysis::correlation (L, R, (size_t) (0.1 * kFs), (size_t) (0.6 * kFs))));
+    }
+    CHECK (worst < 0.15, "the tail's left and right at full width: correlation up to %.2f", worst);
+}
+
+int main()
+{
+#if defined(__SSE__) || defined(__x86_64__)
+    _mm_setcsr (_mm_getcsr() | 0x8040);
+#endif
+    bypass();
+    stable();
+    deterministic();
+    decayOnTarget();
+    oneSlope();
+    denseSoon();
+    notRinging();
+    inTune();
+    decorrelated();
+    std::printf (fails ? "cushion-tests: %d failures\n" : "cushion-tests: ok\n", fails);
+    return fails != 0;
+}

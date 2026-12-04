@@ -44,6 +44,8 @@ which reflows to one pane at a time on a narrow iPad/AUv3 window.
   note's pitch), and a **noise→tone morph**.
 - **Room** — a small space after everything else: early reflections and a short
   diffuse tail, as a close microphone hears an instrument in a room (off by default).
+  For a whole section's reverb there is [Cushion](Cushion/README.md), a separate
+  effect plugin in this repository.
 - **Cytomic TPT state-variable filter** — LP / BP / HP, per-sample-smoothed cutoff.
 - **Waveguide mode** — a reed/bore physical model replaces the wavetable oscillator:
   breath blows the reed, so body and brightness track air physically. Noise blend,

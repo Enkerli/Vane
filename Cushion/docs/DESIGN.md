@@ -1,0 +1,238 @@
+# Cushion: from the brief to the code
+
+[LITERATURE.md](LITERATURE.md) gathers what the research says. This page says what was built from it, what was
+measured, how the measurements chose the voicing, and what only listening can settle.
+
+Status: the DSP core, the offline measurements and the tests are done. The plugin (a JUCE audio effect, generic
+editor) wraps the core. **Nothing has been judged by ear yet.** Every claim below is about numbers, and the numbers
+are proxies.
+
+## The brief, read as design goals
+
+| The maintainer's words | What it is taken to mean | Where it lives | What checks it |
+| --- | --- | --- | --- |
+| "Not getting ringy resonance. Opposite of metallic" | No mode stands out from its neighbours; the tail never turns periodic or grainy | the late network (64 lines, fed by the input, Jot-Chaigne attenuation); the early reflections kept out of the tail | ringing (near noise's), echo density (0.7 within ~50 ms) |
+| "which isn't anechoic either", "not dry" | A real tail, at a level that carries | DECAY, MIX, the tail's level | T30 on target |
+| "The sound doesn't die that quickly" | One slope: the early decay no faster than the late | the balance of reflections and tail | EDT close to T30 |
+| "Woody rehearsal room with carpeting and fabric panels", "warmth" | Highs die sooner than mids; lows don't outlast mids (no boom); nothing bright rings | four decay times (LOW, DECAY, WARMTH); the reflections darker as they come later | T30 per octave against its targets |
+| "This complex attenuation" | The colour changes as the sound dies, smoothly | the per-line shelves; the darker later reflection groups | T30 per octave |
+| "Adding some randomness to the reflections" | No regular pattern anywhere: random times, signs, lengths | the reflections (velvet-like), the lines' lengths (jittered primes), SEED | (by construction) |
+| "A cushion… one I barely notice" | Smooth, unobtrusive, wide; a tuned chord left in tune | MOTION slow (no pitch smear), WIDTH, MIX | a sine's pitch spread; L/R correlation |
+
+## The signal path
+
+```
+in ─► pre-delay ─┬─► EARLY (to the output only)
+                 │     96 taps a side, times drawn with density ∝ t² from the first wall bounce
+                 │     (2.5–7 ms) to 25 + 65 × scale ms; random signs; level ∝ (t0/t)^0.9 with a random
+                 │     spread; 70% from the same side. Three groups (the first quarter, the next 3/8, the last
+                 │     3/8), each through a one-pole lowpass (12, 6.5, 3.5 kHz, × (1 − WARMTH/2)) and a short
+                 │     allpass (1.1–4.1 ms, g = 0.7 × DIFFUSION).
+                 │
+                 └─► LATE (fed by the pre-delayed input itself)
+                       64 delay lines, 20–65 ms × scale (log-spaced, jittered, prime, shuffled).
+                       Each line, per pass: three first-order shelves (180 Hz, 3 kHz, 7 kHz) and a gain, so
+                       that it loses what its length should lose for the four decay times (Jot & Chaigne).
+                       Mixing: 32 Givens rotations on pairs (k, k + 32), angles 0.9 × MOTION × sin(slow LFO,
+                       0.06–0.35 Hz), then a 64-point Hadamard transform. Lossless.
+                       Output: L reads every line with a random sign; R the same, half the lines flipped
+                       (pairs of neighbouring lengths, one of each flipped).
+
+wet = EARLY × 0.5 × EARLY knob + LATE × 3.2 / √DECAY  →  WIDTH (mid/side)  →  TONE (±3 dB at 250 Hz, ±6 dB at 2.5 kHz)
+out = √(1 − MIX) × dry + √MIX × wet
+```
+
+`scale` = 0.6 + 0.9 × SIZE (0.6 to 1.5). The four decay times:
+
+| | Formula | At the defaults (DECAY 1.1, LOW 0.9, WARMTH 0.6) |
+| --- | --- | --- |
+| lows (below ~180 Hz) | DECAY × LOW | 0.99 s |
+| mids (500 Hz–1 kHz) | DECAY | 1.10 s |
+| highs (~3 kHz) | DECAY × (1 − 0.65 × WARMTH) | 0.67 s |
+| air (~10 kHz) | highs × (1 − 0.6 × WARMTH) | 0.43 s |
+
+Why LOW defaults under 1: the wood panels absorb some bass (LITERATURE.md, section 3), and in a small room, extra
+bass decay reads as boom rather than warmth.
+
+## What is measured, and what it stands for
+
+All in `Source/Analysis.h`, run by `cushion-measure` and the tests. Each is a proxy for something heard. None has
+been validated against listeners in this project.
+
+| Measure | How | Stands for | Noise (the control) |
+| --- | --- | --- | --- |
+| T30 per octave | Schroeder's backward integration, fitted −5 to −35 dB, octave bands 125 Hz–8 kHz | the colour of the decay ("warmth", "complex attenuation") | flat 1.1 s |
+| EDT | the same curve, 0 to −10 dB, in the 707 Hz octave | how soon the sound seems to die | 1.17 s |
+| Echo density | Abel & Huang's NED, 20 ms windows; the time it first reaches 0.7 and 0.95 and stays | the tail's texture: sputtery to smooth | 0 ms |
+| Ringing | the tail (0.15–0.65 s and 0.65–1.15 s), its envelope taken out, its spectrum; bins more than 10 dB over their ±1/6-octave neighbourhood, per 10,000, 200 Hz–8 kHz | modes that stand out: metallic, ringy | 0.45 in theory (an exponential's tail, e^−10), 0 measured |
+| L/R correlation | the tail from 0.1 to 0.6 s | width; a narrow tail is correlated | 0 |
+| Pitch spread | a 440 Hz sine through the reverb for 4 s; the share of output energy farther than 2 Hz from 440 (1.5–4 s) | a tuned chord's pitch smeared by the reverb | — |
+
+Ringing and echo density are meant to be read **together**. They catch the two different kinds of "metallic"
+(LITERATURE.md, section 1). Schroeder's reverberator scores only 20.7 on ringing, since its regular comb teeth raise
+their own neighbourhood's mean. Its echo density never reaches 0.7, and that is the measure that catches it.
+
+## How the voicing was chosen
+
+`cushion-measure --sweep` reruns every table below. Each row is averaged over six seeds (six rooms of the kind) at
+the defaults (DECAY 1.1, SIZE 0.5, WIDTH 0.8). At WIDTH 0.8 the side signal is scaled, and L/R correlation comes out
+at (1 − 0.64) / (1 + 0.64) = 0.22 by design. The tests measure width at WIDTH 1.
+
+### 1. Where it started and where it is
+
+| | T30 | EDT | Density 0.7 / 0.95 | Ringing (two windows) |
+| --- | --- | --- | --- | --- |
+| First build: 16 lines 11–41 ms, reflections fed into the tail | 1.08 | 0.60 | 61 / 72 ms | 70.7 / 62.6 |
+| Now: 64 lines 20–65 ms, the input fed into the tail | 1.09 | 1.01 | 50 / 97 ms | 0.6 / 0.6 |
+
+### 2. What feeds the tail
+
+The first build fed the late network from the early reflections, as many reverbs do, so the tail would continue
+them. Its ringing was 70, against noise's 0.45. Longer lines (more modes) helped only partly. Several remedies did
+not help, and some made it worse:
+- in-loop allpasses in each line;
+- an input diffuser of four allpasses;
+- several output points per line;
+- faster MOTION (it lowered ringing, but spread a sine's pitch by 1 to 4%).
+
+These were tried with an experimental build that is not kept. A diagnosis then found the cause. With the early
+reflections turned off and an impulse fed straight into the network, the ringing was **0**. The tail was inheriting
+the reflections' spectrum. A sparse pattern of reflections is a comb filter, and fed into the network, its peaks
+last as long as the tail does.
+
+| 16 lines | Reflections → tail | Input → tail |
+| --- | --- | --- |
+| 11–41 ms | 70.7 / 62.6 | 21.6 / 14.4 |
+| 25–80 ms | 33.2 / 32.9 | 2.8 / 1.6 |
+| 40–130 ms | 27.5 / 13.8 | 0.3 / 0.9 |
+
+(ringing, two windows). So the early reflections now go to the output only, and the tail starts from the input.
+`Design::erToLate` keeps the old path for comparison; `cushion-erfed.wav` is it, at the current voicing.
+
+### 3. How many lines, and how long
+
+Fed by the input, the tail had stopped ringing, but it filled slowly. With 16 lines of 40–130 ms, it took 220 ms to
+reach an echo density of 0.7: a sputtery start, wrong for a small room, which fuses within tens of milliseconds
+(LITERATURE.md, section 2). An FDN's echoes multiply by the number of lines with each pass, so more lines fill
+faster. Longer lines give more modes. 64 lines do both.
+
+| | 15–50 ms | 20–65 ms | 25–80 ms | 40–130 ms |
+| --- | --- | --- | --- | --- |
+| 16 lines | 85 ms, 9.7 / 6.6 | 117 ms, 6.6 / 2.8 | 146 ms, 3.4 / 1.9 | 222 ms, 1.9 / 0.0 |
+| 32 lines | 41 ms, 5.3 / 4.1 | 74 ms, 3.1 / 3.1 | 95 ms, 3.1 / 0.6 | 155 ms, 0.6 / 0.0 |
+| 64 lines | 36 ms, 1.3 / 3.8 | **50 ms, 0.6 / 0.6** | 61 ms, 0.6 / 1.6 | 117 ms, 0.9 / 0.0 |
+
+(the time to reach density 0.7; ringing, two windows). Chosen: **64 lines, 20–65 ms**. It is dense by 50 ms, and its
+ringing is close to noise's in both windows. The cost is 5.6% of one desktop core (`cushion-measure`, 48 kHz
+stereo).
+
+### 4. The tail against the reflections
+
+| Tail level | Reflections 0.50 | Reflections 0.35 |
+| --- | --- | --- |
+| 1.6 | EDT 0.78 | 0.92 |
+| 2.4 | 0.93 | 1.02 |
+| **3.2** | **1.01** | 1.07 |
+| 4.0 | 1.05 | 1.08 |
+
+(T30 1.08–1.09 throughout). Chosen: tail 3.2, reflections 0.5. EDT is within 8% of T30 (one slope), and the
+reflections are still there for presence. The EARLY knob scales them further (0.7 by default).
+
+### 5. MOTION
+
+| Rotations | Ringing at MOTION 0 | Ringing at MOTION 1 | Pitch spread at MOTION 1 |
+| --- | --- | --- | --- |
+| **0.06–0.35 Hz, 0.9 rad** | 0.9 / 1.3 | 0.6 / 0.3 | **0.0007%** |
+| 0.5–2 Hz, 1.2 rad | 0.9 / 1.3 | 3.1 / 0.9 | 9.2% |
+| 1–3 Hz, 1.5 rad | 0.9 / 1.3 | 1.3 / 0.9 | 63.8% |
+
+Chosen: the slow rotations. They lower the late window's ringing a little and leave a tuned note in tune. Faster
+rotations make 64 lines' worth of amplitude modulation, and a sine comes out as a cloud. MOTION defaults to 0.35. In
+the default IR, `cushion` against `cushion-still`, the second window's ringing is 0.0 with motion and 5.6 without.
+Whether that is audible is a question for listening.
+
+### 6. Over SIZE and DECAY
+
+| SIZE | DECAY 0.4 s | DECAY 1.1 s | DECAY 2.5 s |
+| --- | --- | --- | --- |
+| 0 (booth) | T30 0.39, EDT 0.44; 22 ms; 3.4 / 2.5 | 1.10, 1.01; 23 ms; 4.4 / 4.1 | 2.50, 2.37; 22 ms; 4.7 / 6.9 |
+| 0.5 | 0.38, 0.53; 62 ms; 0.0 / 0.9 | 1.09, 1.01; 50 ms; 0.6 / 0.6 | 2.49, 2.30; 49 ms; 0.0 / 0.9 |
+| 1 (large room) | 0.32, 0.69; 101 ms; 0.0 / 0.0 | 1.10, 0.97; 75 ms; 0.6 / 0.3 | 2.46, 2.24; 76 ms; 1.6 / 1.3 |
+
+(T30, EDT in the mids; density 0.7; ringing). The decay times hold. The weak spots:
+- **SIZE 0** (shorter lines, fewer modes) rings more, up to 6.9 in the late window at a long decay: a booth with a
+  long decay is an odd room anyway.
+- **SIZE 1 with a short DECAY**: the reflections (out to 122 ms) outlast the tail's first slope, so EDT exceeds T30.
+
+### The decay times against their targets
+
+The default impulse response (`cushion-measure`):
+
+| Octave | 125 | 250 | 500 | 1k | 2k | 4k | 8k |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Measured T30 (s) | 0.98 | 1.13 | 1.11 | 1.07 | 0.92 | 0.70 | 0.55 |
+| Aimed at | 0.99 (lows) | | 1.10 (mids) | 1.10 | | 0.67 (~3 kHz) | 0.43 (~10 kHz) |
+
+First-order shelves are gentle: each takes a little on its neighbours' side. Two choices keep the mids on target:
+- the high shelf sits at 3 kHz, where the "highs" decay time is defined (at 2 kHz, it pulled the mids 8% short);
+- each line's mid gain makes up exactly what the three shelves take at 707 Hz.
+
+The 250 Hz octave runs 3% long, between the lows and the mids. That is under the 5% that Prawda et al. found can be
+audible. A graphic equaliser per line (their method) would be more exact, at several times the cost.
+
+## Against the references
+
+The same measures, the default IR (`cushion-measure`; `--wav DIR` writes each one):
+
+| | T30 mids | EDT | Density 0.7 / 0.95 | Ringing | L/R | Pitch spread |
+| --- | --- | --- | --- | --- | --- | --- |
+| **cushion** | 1.11 / 1.07 | 0.96 | 52 / 103 ms | 1.9 / 0.0 | 0.24 (WIDTH 0.8) | 0.0002% |
+| cushion-still (MOTION 0) | 1.10 / 1.06 | 0.96 | 52 / 107 ms | 1.9 / 5.6 | 0.24 | 0.0001% |
+| cushion-erfed (reflections → tail) | 1.07 / 1.07 | 1.20 | 47 / 81 ms | 16.9 / 28.2 | 0.21 | 0.0005% |
+| cushion-first (as first built) | 1.11 / 1.05 | 0.52 | 62 / 81 ms | 78.9 / 75.1 | 0.25 | 0.0004% |
+| Vane's Room (8 lines) | 0.83 / 0.82 | 0.76 | 147 / 438 ms | 26.3 / 30.0 | 0.38 | 0.0001% |
+| Schroeder 1962 | 1.10 / 1.07 | 1.14 | never | 20.7 / 20.7 | 1.00 (mono) | 0.0001% |
+| Noise (the control) | 1.10 | 1.17 | 0 / 0 ms | 0.0 / 0.0 | 0.00 | — |
+
+## Listening: what the numbers cannot settle
+
+The measures say Cushion's tail is smooth by two proxies, decays on target, and leaves a tuned note alone. They do
+not say it sounds like a woody rehearsal room, or like a cushion. That needs ears, and the literature's qualitative
+methods (LITERATURE.md, section 4) fit the question. A small plan:
+
+**Material.** Short dry recordings of what Cushion is for: a sax section's chord (held, then a staccato figure),
+the vocal quartet, a solo line. Use real players if possible. A tuned FM-1 section would do for a first pass.
+
+**Stimuli.** The impulse responses `cushion-measure --wav` writes, loaded into any convolution reverb, at matched
+loudness:
+- `cushion`, `cushion-still`, `cushion-erfed`, `cushion-first`;
+- Vane's Room;
+- one or two reverbs the maintainer already likes or dislikes (the "lush" ones, a convolution of a real room);
+- `noise`, as an anchor: smooth by construction, with no room in it.
+
+The plugin itself, once built, lets the knobs move.
+
+**Method.**
+1. **Triads, no words first** (after Choisel and Wickelmaier). Three versions of the same phrase: which two belong
+   together? Repeat over many triads. The groupings show the structure before any vocabulary.
+2. **Then words, the listener's own** (repertory grid, Berg and Rumsey; individual vocabulary profiling, Lokki):
+   "How are these two alike, and different from the third?" Each answer becomes a scale ("cushioned … glassy",
+   "in the room … on top of it", whatever comes). Rate every version on every scale.
+3. **Notes on the scene part each attribute refers to:** the attack, the tail, the high end, the chord as a whole.
+4. **Several listeners if possible** (the section's players), each with their own constructs. Agreement between
+   their constructs is itself a finding.
+
+**What would change the design.** A construct that separates `cushion` from `cushion-still` says MOTION matters.
+One that separates `cushion` from `noise` names what the room adds. If "metallic" or "ringy" turns up as a construct,
+the ringing measure can be checked against it: does it rank the versions the same way? That would be the first
+validation of the proxy.
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `Source/CushionReverb.h` | the reverb (no JUCE; header only; real-time safe) |
+| `Source/Analysis.h` | the measures (tools and tests only) |
+| `cli/cushion_measure.cpp` | the candidates measured, the sweeps, the IRs (`--wav DIR`, `--sweep`) |
+| `tests/cushion_tests.cpp` | the checks: bypass, stability, determinism, decay on target, one slope, dense soon, no ringing, in tune, width |
+| `Plugin/` | the JUCE audio effect |
