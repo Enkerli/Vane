@@ -39,8 +39,10 @@ jobs:
           xvfb-run -a $H Cushion/build-plugin/Cushion_artefacts/Release/VST3/Cushion.vst3
           xvfb-run -a $H Cushion/build-plugin/Cushion_artefacts/Release/LV2/Cushion.lv2
       - name: Draw the panel
-        run: xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot cushion-panel.png 2
+        run: |
+          xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot cushion-panel.png 2
+          xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot cushion-panel-dark.png 2 look=dark
       - uses: actions/upload-artifact@v4
         with:
           name: cushion-panel
-          path: cushion-panel.png
+          path: cushion-panel*.png

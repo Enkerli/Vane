@@ -9,9 +9,9 @@ lows don't boom, and no single resonance rings out. A cushion for the sound, the
 - [docs/DESIGN.md](docs/DESIGN.md): the brief read as goals, the signal path, what is measured, how the
   measurements chose the voicing, the results against reference reverbs, and a listening plan.
 
-**Status: 0.2.0.** Done:
+**Status: 0.3.0.** Done:
 - the core, with its measurements and tests;
-- the plugin, with its own panel.
+- the plugin, with its own panel, light (paper and ink) or dark like the rest of the suite.
 
 **It has not been judged by ear yet.** The measures say the tail is smooth, decays on target and leaves a tuned note
 alone. Whether it sounds like the room is the next question (DESIGN.md, "Listening").
@@ -19,6 +19,12 @@ alone. Whether it sounds like the room is the next question (DESIGN.md, "Listeni
 ## The panel
 
 ![Cushion's panel](docs/media/panel.png)
+
+**Look** (top right) chooses light or dark. Auto follows the system's setting, as the suite's pages do; Light and
+Dark stay put. The choice is a preference, not part of a session: one setting for every Cushion, kept in
+`Enkerli/Cushion.settings` (Application Support on macOS, `~/.config` on Linux).
+
+![The same panel, dark](docs/media/panel-dark.png)
 
 The knobs sit in four groups by what they change:
 - ROOM: where the sound is;
@@ -82,10 +88,12 @@ Cushion/build-plugin/cushion-hostcheck_artefacts/Release/cushion-hostcheck Cushi
 ```
 
 On Linux the panel needs a display: run the host check under `xvfb-run -a` to open it (VST3).
-`cushion-snapshot` draws the panel to a PNG, at any parameter values:
+`cushion-snapshot` draws the panel to a PNG, at any parameter values, light unless `look=dark` (without changing
+the saved Look):
 
 ```sh
 xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot panel.png 2 decay=2.4 warmth=0.85
+xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot panel-dark.png 2 look=dark
 ```
 
 The LV2 panel is not opened by the host check, because JUCE's LV2 host fails on Xvfb before the plugin's code runs.

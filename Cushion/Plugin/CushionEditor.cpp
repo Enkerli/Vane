@@ -13,38 +13,60 @@ juce::Font font (float size, bool bold = false)
 }
 
 // a caption over a display or a group, small capitals in the muted ink
-void caption (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& text)
+void caption (juce::Graphics& g, const Palette& p, juce::Rectangle<int> r, const juce::String& text)
 {
-    g.setColour (colour::muted);
+    g.setColour (p.muted);
     g.setFont (font (11.5f, true));
     g.drawText (text, r, juce::Justification::centredLeft);
 }
 
-void panel (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill)
+void panel (juce::Graphics& g, const Palette& p, juce::Rectangle<float> r, juce::Colour fill)
 {
     g.setColour (fill);
     g.fillRoundedRectangle (r, 6.0f);
-    g.setColour (colour::border);
+    g.setColour (p.border);
     g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+}
+// LOOK is kept per user, not per session (Application Support/Enkerli/Cushion.settings on macOS, ~/.config on
+// Linux): one choice for every Cushion, in every host
+juce::PropertiesFile::Options settingsFile()
+{
+    juce::PropertiesFile::Options o;
+    o.applicationName = "Cushion";
+    o.filenameSuffix = ".settings";
+    o.folderName = "Enkerli";
+    o.osxLibrarySubFolder = "Application Support";
+    return o;
+}
+
+juce::String themeName (Theme t) { return t == Theme::light ? "light" : t == Theme::dark ? "dark" : "system"; }
+
+Theme themeFrom (const juce::String& s)
+{
+    return s == "light" ? Theme::light : s == "dark" ? Theme::dark : Theme::system;
 }
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------- the look
 
-Look::Look()
+void Look::use (const Palette& q)
 {
-    setColour (juce::Slider::textBoxTextColourId, colour::fg);
+    p = &q;
+    setColour (juce::ResizableWindow::backgroundColourId, p->bg);
+    setColour (juce::Slider::textBoxTextColourId, p->fg);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-    setColour (juce::Slider::textBoxHighlightColourId, colour::accent.withAlpha (0.35f));
-    setColour (juce::Label::textColourId, colour::fg2);
-    setColour (juce::Label::textWhenEditingColourId, colour::fg);
-    setColour (juce::TextEditor::backgroundColourId, colour::sunken);
-    setColour (juce::TextEditor::outlineColourId, colour::borderStrong);
-    setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
-    setColour (juce::TextButton::buttonColourId, colour::sunken);
-    setColour (juce::TextButton::textColourOffId, colour::fg2);
-    setColour (juce::Slider::trackColourId, colour::accent);
+    setColour (juce::Slider::textBoxHighlightColourId, p->accent.withAlpha (0.35f));
+    setColour (juce::Label::textColourId, p->fg2);
+    setColour (juce::Label::textWhenEditingColourId, p->fg);
+    setColour (juce::TextEditor::backgroundColourId, p->sunken);
+    setColour (juce::TextEditor::outlineColourId, p->borderStrong);
+    setColour (juce::TextEditor::focusedOutlineColourId, p->accent);
+    setColour (juce::TextButton::buttonColourId, p->sunken);
+    setColour (juce::TextButton::textColourOffId, p->fg2);
+    setColour (juce::Slider::trackColourId, p->accent);
+    setColour (juce::ComboBox::outlineColourId, p->borderStrong);    // (a TextButton's outline, in LookAndFeel_V4)
+    setColour (juce::TextButton::textColourOnId, p->fg);
 }
 
 void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end,
@@ -58,12 +80,12 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, floa
     const bool over = s.isMouseOverOrDragging();
 
     // the face: a sunken well
-    g.setColour (colour::sunken);
+    g.setColour (p->sunken);
     g.fillEllipse (juce::Rectangle<float> (radius * 2, radius * 2).withCentre (centre).reduced (track * 1.4f));
     // the track, then the value along it
     juce::Path arc;
     arc.addCentredArc (centre.x, centre.y, radius - track / 2, radius - track / 2, 0.0f, start, end, true);
-    g.setColour (colour::border);
+    g.setColour (p->track);
     g.strokePath (arc, juce::PathStrokeType (track, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     // bipolar knobs (TONE) fill from the middle; the rest from the start
     const bool bipolar = s.getProperties().contains ("bipolar");
@@ -71,13 +93,13 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, floa
     juce::Path value;
     value.addCentredArc (centre.x, centre.y, radius - track / 2, radius - track / 2, 0.0f,
                          juce::jmin (from, angle), juce::jmax (from, angle), true);
-    g.setColour (over ? colour::accent.brighter (0.2f) : colour::accent);
+    g.setColour (over ? p->accent.brighter (0.2f) : p->accent);
     g.strokePath (value, juce::PathStrokeType (track, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     // the pointer
     const float inner = radius - track * 2.4f;
     const juce::Point<float> tip (centre.x + inner * std::sin (angle), centre.y - inner * std::cos (angle));
     const juce::Point<float> base (centre.x + inner * 0.35f * std::sin (angle), centre.y - inner * 0.35f * std::cos (angle));
-    g.setColour (colour::fg);
+    g.setColour (p->fg);
     g.drawLine ({ base, tip }, juce::jmax (2.0f, track * 0.45f));
 }
 
@@ -86,7 +108,7 @@ juce::Label* Look::createSliderTextBox (juce::Slider& s)
     auto* l = LookAndFeel_V4::createSliderTextBox (s);
     l->setFont (font (13.0f));
     l->setJustificationType (juce::Justification::centred);
-    l->setColour (juce::Label::textColourId, colour::fg);
+    l->setColour (juce::Label::textColourId, p->fg);
     l->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
     l->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
     return l;
@@ -110,19 +132,19 @@ void DecayView::paint (juce::Graphics& g)
 {
     auto area = getLocalBounds();
     auto head = area.removeFromTop (20);
-    caption (g, head, "DECAY ACROSS FREQUENCY");
+    caption (g, *p, head, "DECAY ACROSS FREQUENCY");
     // the legend: the line is what the room does, the dots where the knobs aim
     g.setFont (font (11.0f));
     auto legend = head.removeFromRight (190).toFloat();
-    g.setColour (colour::accent);
+    g.setColour (p->accent);
     g.fillRect (legend.getX(), legend.getCentreY() - 1, 14.0f, 2.0f);
-    g.setColour (colour::muted);
+    g.setColour (p->muted);
     g.drawText ("the room", legend.withTrimmedLeft (18).withWidth (60), juce::Justification::centredLeft);
-    g.setColour (colour::warm);
+    g.setColour (p->warm);
     g.fillEllipse (legend.getX() + 82, legend.getCentreY() - 3.5f, 7, 7);
-    g.setColour (colour::muted);
+    g.setColour (p->muted);
     g.drawText ("the knobs' aims", legend.withTrimmedLeft (94), juce::Justification::centredLeft);
-    panel (g, area.toFloat(), colour::raised);
+    panel (g, *p, area.toFloat(), p->raised);
     auto plot = area.reduced (12).withTrimmedLeft (34).withTrimmedBottom (18).toFloat();
     if (t60.empty()) return;
 
@@ -137,17 +159,17 @@ void DecayView::paint (juce::Graphics& g)
     const float step = top > 3.0f ? 1.0f : 0.5f;
     for (float s = 0; s <= top + 1e-3f; s += step)
     {
-        g.setColour (colour::border);
+        g.setColour (p->border);
         g.drawHorizontalLine ((int) yOf (s), plot.getX(), plot.getRight());
-        g.setColour (colour::muted);
+        g.setColour (p->muted);
         g.drawText (juce::String (s, 1) + " s", juce::Rectangle<float> (plot.getX() - 40, yOf (s) - 7, 36, 14),
                     juce::Justification::centredRight);
     }
     for (float hz : { 100.0f, 1000.0f, 10000.0f })
     {
-        g.setColour (colour::border);
+        g.setColour (p->border);
         g.drawVerticalLine ((int) xOf (hz), plot.getY(), plot.getBottom());
-        g.setColour (colour::muted);
+        g.setColour (p->muted);
         g.drawText (hz >= 1000 ? juce::String ((int) (hz / 1000)) + " kHz" : juce::String ((int) hz) + " Hz",
                     juce::Rectangle<float> (xOf (hz) - 30, plot.getBottom() + 3, 60, 14), juce::Justification::centred);
     }
@@ -163,10 +185,10 @@ void DecayView::paint (juce::Graphics& g)
     }
     fill.lineTo (plot.getRight(), plot.getBottom());
     fill.closeSubPath();
-    g.setGradientFill (juce::ColourGradient (colour::accent.withAlpha (0.28f), 0, plot.getY(),
-                                            colour::accent.withAlpha (0.02f), 0, plot.getBottom(), false));
+    g.setGradientFill (juce::ColourGradient (p->accent.withAlpha (0.28f), 0, plot.getY(),
+                                            p->accent.withAlpha (0.02f), 0, plot.getBottom(), false));
     g.fillPath (fill);
-    g.setColour (colour::accent);
+    g.setColour (p->accent);
     g.strokePath (curve, juce::PathStrokeType (2.0f));
 
     // the four targets: where DECAY, LOW DECAY and WARMTH aim
@@ -175,9 +197,9 @@ void DecayView::paint (juce::Graphics& g)
     for (const auto& m : marks)
     {
         const float x = xOf (m.hz), y = yOf (m.t);
-        g.setColour (colour::warm);
+        g.setColour (p->warm);
         g.fillEllipse (x - 3.5f, y - 3.5f, 7, 7);
-        g.setColour (colour::fg2);
+        g.setColour (p->fg2);
         g.setFont (font (11.0f, true));
         g.drawText (juce::String (m.name) + " " + juce::String (m.t, 2),
                     juce::Rectangle<float> (x - 45, y - 20, 90, 14), juce::Justification::centred);
@@ -204,8 +226,8 @@ void ReflectionsView::update (const cushion::Reverb& r)
 void ReflectionsView::paint (juce::Graphics& g)
 {
     auto area = getLocalBounds();
-    caption (g, area.removeFromTop (20), "EARLY REFLECTIONS (L ABOVE, R BELOW), AND THE TAIL");
-    panel (g, area.toFloat(), colour::raised);
+    caption (g, *p, area.removeFromTop (20), "EARLY REFLECTIONS (L ABOVE, R BELOW), AND THE TAIL");
+    panel (g, *p, area.toFloat(), p->raised);
     auto plot = area.reduced (12).withTrimmedBottom (18).toFloat();
     if (left.empty()) return;
 
@@ -219,17 +241,17 @@ void ReflectionsView::paint (juce::Graphics& g)
 
     // the tail, from its first echo on: a soft wash that grows (its density rises with each pass)
     const float xt = xOf (tailMs);
-    g.setGradientFill (juce::ColourGradient (colour::accent.withAlpha (0.05f), xt, 0,
-                                            colour::accent.withAlpha (0.22f), plot.getRight(), 0, false));
+    g.setGradientFill (juce::ColourGradient (p->accent.withAlpha (0.05f), xt, 0,
+                                            p->accent.withAlpha (0.22f), plot.getRight(), 0, false));
     g.fillRect (juce::Rectangle<float> (xt, plot.getY(), plot.getRight() - xt, plot.getHeight()));
-    g.setColour (colour::accent);
+    g.setColour (p->accent);
     const float dash[] = { 4.0f, 3.0f };
     g.drawDashedLine ({ xt, plot.getY(), xt, plot.getBottom() }, dash, 2, 1.2f);
     g.setFont (font (11.0f, true));
     g.drawText ("tail", juce::Rectangle<float> (xt + 4, plot.getY(), 60, 14), juce::Justification::centredLeft);
 
     // the axis, and the time scale
-    g.setColour (colour::border);
+    g.setColour (p->border);
     g.drawHorizontalLine ((int) mid, plot.getX(), plot.getRight());
     g.setFont (font (11.0f));
     for (float ms = 0; ms <= range + 1e-3f; ms += (range > 120 ? 40.0f : 20.0f))
@@ -239,14 +261,14 @@ void ReflectionsView::paint (juce::Graphics& g)
         auto r = juce::Rectangle<float> (xOf (ms) - 24, plot.getBottom() + 3, 48, 14);
         if (firstTick) r.setX (xOf (ms));
         if (lastTick) r.setX (xOf (ms) - 48);
-        g.setColour (colour::muted);
+        g.setColour (p->muted);
         g.drawText (juce::String ((int) ms) + " ms", r, firstTick ? juce::Justification::centredLeft
                                                      : lastTick ? juce::Justification::centredRight : juce::Justification::centred);
     }
 
     // the reflections: each a stem, its height its level; the later groups darker (more bounces on fabric)
-    const juce::Colour groupColour[3] = { colour::fg, colour::fg2.interpolatedWith (colour::warm, 0.45f),
-                                          colour::warm.darker (0.25f) };
+    const juce::Colour groupColour[3] = { p->fg, p->fg2.interpolatedWith (p->warm, 0.45f),
+                                          p->warm.darker (0.25f) };
     for (int side = 0; side < 2; ++side)
         for (const auto& t : side == 0 ? left : right)
         {
@@ -258,7 +280,7 @@ void ReflectionsView::paint (juce::Graphics& g)
     if (predelayMs > 0.5f)
     {
         const float xp = xOf (predelayMs);
-        g.setColour (colour::muted);
+        g.setColour (p->muted);
         g.drawLine (plot.getX(), mid, xp, mid, 3.0f);
         g.drawLine (xp, mid - 5, xp, mid + 5, 1.2f);
         g.setFont (font (11.0f));
@@ -281,7 +303,6 @@ CushionEditor::Knob& CushionEditor::add (const juce::String& id, const juce::Str
     k->name.setText (name, juce::dontSendNotification);
     k->name.setFont (font (big ? 14.0f : 12.5f, true));
     k->name.setJustificationType (juce::Justification::centred);
-    k->name.setColour (juce::Label::textColourId, colour::fg2);
     k->hint = name + ": " + hintText;
     k->slider.getProperties().set ("hint", k->hint);
     k->name.getProperties().set ("hint", k->hint);
@@ -341,9 +362,24 @@ CushionEditor::CushionEditor (CushionProcessor& p)
     idleHint = "Point at a control to see what it does. Double-click a knob for its default; drag with Shift for fine steps.";
     hint.setText (idleHint, juce::dontSendNotification);
     hint.setFont (font (13.0f));
-    hint.setColour (juce::Label::textColourId, colour::fg2);
     hint.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (hint);
+
+    // LOOK: Auto (the system's setting), Light, Dark; a click moves to the next
+    lookButton.getProperties().set ("hint", juce::String ("Look: Auto follows the system's light or dark setting; "
+        "Light and Dark stay as they are. One choice for every Cushion, remembered."));
+    lookButton.onClick = [this]
+    {
+        setTheme (theme == cushionui::Theme::system ? cushionui::Theme::light
+                  : theme == cushionui::Theme::light ? cushionui::Theme::dark : cushionui::Theme::system, true);
+    };
+    addAndMakeVisible (lookButton);
+    {
+        juce::PropertiesFile settings (settingsFile());
+        theme = themeFrom (settings.getValue ("look", "system"));
+    }
+    juce::Desktop::getInstance().addDarkModeSettingListener (this);
+    applyTheme();
 
     // double-click: the parameter's default
     for (auto& k : knobs)
@@ -364,6 +400,7 @@ CushionEditor::CushionEditor (CushionProcessor& p)
 
 CushionEditor::~CushionEditor()
 {
+    juce::Desktop::getInstance().removeDarkModeSettingListener (this);
     removeMouseListener (this);
     setLookAndFeel (nullptr);
 }
@@ -390,35 +427,69 @@ void CushionEditor::showHint (juce::Component* over)
     hint.setText (idleHint, juce::dontSendNotification);
 }
 
+void CushionEditor::setTheme (cushionui::Theme t, bool remember)
+{
+    theme = t;
+    if (remember)
+    {
+        juce::PropertiesFile settings (settingsFile());
+        settings.setValue ("look", themeName (t));
+        settings.saveIfNeeded();
+    }
+    applyTheme();
+}
+
+void CushionEditor::darkModeSettingChanged()
+{
+    if (theme == cushionui::Theme::system) applyTheme();
+}
+
+void CushionEditor::applyTheme()
+{
+    const bool dark = theme == cushionui::Theme::dark
+                      || (theme == cushionui::Theme::system && juce::Desktop::getInstance().isDarkModeActive());
+    const auto& pal = dark ? cushionui::warmDark : cushionui::paper;
+    look.use (pal);
+    decayView.use (pal);
+    reflectionsView.use (pal);
+    for (auto& k : knobs) k->name.setColour (juce::Label::textColourId, pal.fg2);
+    hint.setColour (juce::Label::textColourId, pal.fg2);
+    lookButton.setButtonText (theme == cushionui::Theme::light ? "Look: Light"
+                              : theme == cushionui::Theme::dark ? "Look: Dark" : "Look: Auto");
+    sendLookAndFeelChange();          // (the knobs' value boxes take the new ink)
+    repaint();
+}
+
 void CushionEditor::mouseEnter (const juce::MouseEvent& e) { showHint (e.eventComponent); }
 void CushionEditor::mouseExit (const juce::MouseEvent&) { showHint (getComponentAt (getMouseXYRelative())); }
 
 void CushionEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (colour::bg);
+    const auto& pal = look.palette();
+    g.fillAll (pal.bg);
     const float s = (float) getWidth() / (float) kW;
     // the title
-    g.setColour (colour::fg);
+    g.setColour (pal.fg);
     g.setFont (font (26.0f * s, true));
     g.drawText ("Cushion", juce::Rectangle<float> (24 * s, 12 * s, 200 * s, 34 * s), juce::Justification::centredLeft);
-    g.setColour (colour::muted);
+    g.setColour (pal.muted);
     g.setFont (font (13.5f * s));
     g.drawText ("a warm room for wind and voice sections: carpet, fabric, wood",
                 juce::Rectangle<float> (150 * s, 16 * s, 600 * s, 28 * s), juce::Justification::centredLeft);
     // the groups
     for (const auto& gr : groups)
     {
-        panel (g, gr.area.toFloat(), colour::raised);
-        caption (g, gr.area.withHeight ((int) (24 * s)).withTrimmedLeft ((int) (12 * s)), gr.title);
+        panel (g, pal, gr.area.toFloat(), pal.raised);
+        caption (g, pal, gr.area.withHeight ((int) (24 * s)).withTrimmedLeft ((int) (12 * s)), gr.title);
     }
     // the mix's own well
     if (mix != nullptr)
     {
         auto r = mix->slider.getBounds().getUnion (mix->name.getBounds()).expanded ((int) (10 * s)).toFloat();
-        panel (g, r, colour::raised);
+        panel (g, pal, r, pal.raised);
     }
     // the hint bar
-    panel (g, hint.getBounds().toFloat().expanded (4 * s, 2 * s), colour::sunken);
+    panel (g, pal, hint.getBounds().toFloat().expanded (4 * s, 2 * s), pal.sunken);
 }
 
 void CushionEditor::resized()
@@ -427,6 +498,7 @@ void CushionEditor::resized()
     auto px = [s] (int v) { return juce::roundToInt ((float) v * s); };
     auto area = getLocalBounds();
     area.removeFromTop (px (56));
+    lookButton.setBounds (juce::Rectangle<int> (getWidth() - px (24) - px (112), px (15), px (112), px (26)));
     hint.setBounds (area.removeFromBottom (px (44)).reduced (px (28), px (10)));
     area.reduce (px (24), 0);
     area.removeFromBottom (px (6));

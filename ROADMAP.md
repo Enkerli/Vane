@@ -327,8 +327,8 @@ what is a detail, what belongs to a patch rather than the panel.
 - Spectral / granular processing
 - Convolution reverb that is excluded from the "no onboard effects" rule (debatable)
 - **Cushion** (`Cushion/`): a reverb for wind and voice sections, as a separate effect
-  plugin (so not an onboard effect). 0.2.0: the core, its measurements and a plugin with
-  its own panel (decay across frequency, the reflections) are built; it has not been heard
+  plugin (so not an onboard effect). 0.3.0: the core, its measurements and a plugin with
+  its own panel (decay across frequency, the reflections; light or dark) are built; it has not been heard
   yet. Next: listening (its docs/DESIGN.md has a plan), a macOS build. What it learns may feed back into
   Room (Room measures as ringing and slow to fuse next to it).
 - CLAP format via `clap-juce-extensions`

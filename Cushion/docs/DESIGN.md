@@ -221,7 +221,7 @@ Where the line passes near the dots, the room does what the knobs say. The shelv
 bends between the dots instead of stepping. That smooth bend is the material's slow roll-off the brief asks for.
 
 **Early reflections and the tail** (bottom left). Each early reflection is a stem: left above the line, right below,
-height as the square root of its gain (so the quiet ones stay visible). The three groups are drawn from pale to
+height as the square root of its gain (so the quiet ones stay visible). The three groups are drawn from plain ink to
 amber, because Warmth darkens the later ones more (more bounces on fabric). The colours are fixed; only the stems'
 times and heights follow the knobs. The bracket at the start is the pre-delay. The dashed line marks when the tail's first echo can
 arrive (pre-delay plus the shortest line), and the wash after it stands for the tail. Turning Diffusion smears
@@ -241,7 +241,11 @@ thread.
 - A line along the bottom says what the control under the pointer does.
 - Double-clicking a knob returns it to its default; Shift-drag gives fine steps.
 - The window scales from 75% to 150% with a fixed aspect.
-- The colours are the suite's warm dark tokens: blue for values, amber for what Warmth shapes.
+- The colours are the suite's tokens (`@enkerli/ui`, tokens.css): blue for values, amber for what Warmth shapes.
+  **Look** (top right) picks paper and ink or the warm dark; Auto follows the system, as the suite's pages do. It
+  is kept as a preference for every Cushion, not in the session, since it is about the player, not the song.
+
+![The panel in the warm dark](media/panel-dark.png)
 - All text is ASCII (Vane's CLAUDE.md).
 
 **Checked.**

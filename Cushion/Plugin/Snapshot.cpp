@@ -1,8 +1,10 @@
 // cushion-snapshot: draws the panel to a PNG, at a scale, with some parameters set.
-//   cushion-snapshot out.png [scale] [param=value ...]     e.g. cushion-snapshot panel.png 2 decay=2.2 warmth=0.9
-// (Values are in the parameter's own units: decay in s, predelay in ms, the percentages 0..1, tone -1..1.)
+//   cushion-snapshot out.png [scale] [look=light|dark] [param=value ...]
+//   e.g. cushion-snapshot panel.png 2 decay=2.2 warmth=0.9
+// (Values are in the parameter's own units: decay in s, predelay in ms, the percentages 0..1, tone -1..1.
+// look= draws that look without changing the saved LOOK preference; light is the default here.)
 // Needs a display (on Linux: xvfb-run).
-#include "CushionProcessor.h"
+#include "CushionEditor.h"
 
 #include <cstdio>
 
@@ -14,15 +16,18 @@ int main (int argc, char** argv)
     proc.setPlayConfigDetails (2, 2, 48000, 512);
     proc.prepareToPlay (48000, 512);
     float scale = 1.0f;
+    auto look = cushionui::Theme::light;
     for (int i = 2; i < argc; ++i)
     {
         const juce::String a (argv[i]);
         if (! a.contains ("=")) { scale = a.getFloatValue(); continue; }
+        if (a.startsWith ("look=")) { look = a.endsWith ("dark") ? cushionui::Theme::dark : cushionui::Theme::light; continue; }
         if (auto* p = proc.state.getParameter (a.upToFirstOccurrenceOf ("=", false, false)))
             p->setValueNotifyingHost (p->convertTo0to1 (a.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
         else std::printf ("no parameter %s\n", a.toRawUTF8());
     }
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+    if (auto* ce = dynamic_cast<CushionEditor*> (ed.get())) ce->setTheme (look, false);
     ed->setSize (ed->getWidth(), ed->getHeight());
     // (the editor reads the parameters once as it opens, so the displays are already up to date)
     const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
