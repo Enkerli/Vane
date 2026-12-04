@@ -2,7 +2,9 @@
 # CUSHION_PLUGIN is on). JUCE is found the way Vane finds it: -DJUCE_PATH=..., else $JUCE_PATH, else a JUCE
 # next to this repository (../../JUCE), else the macOS install, else fetched (8.0.13, as Vane's CI uses).
 #
-# Formats: AU and VST3 on macOS, VST3 and LV2 on Linux, VST3 on Windows. No standalone app.
+# Formats: AU and VST3 on macOS, AUv3 on iPadOS, VST3 and LV2 on Linux, VST3 on Windows. No standalone app,
+# except on iPadOS, where an AUv3 has to live inside an app: JUCE builds that app as the Standalone (it also runs
+# Cushion on the microphone's input, which is why it asks for the microphone).
 
 set(JUCE_PATH "" CACHE PATH "Path to JUCE")
 if(NOT EXISTS "${JUCE_PATH}/CMakeLists.txt")
@@ -23,7 +25,9 @@ else()
 endif()
 
 option(ENKERLI_INSTALL_PLUGINS "Copy built plugins into the user plug-in folders" ON)
-if(APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(_cushion_formats AUv3 Standalone)
+elseif(APPLE)
     set(_cushion_formats AU VST3)
 elseif(WIN32)
     set(_cushion_formats VST3)
@@ -47,6 +51,8 @@ juce_add_plugin(Cushion
     VST3_CATEGORIES             Fx Reverb
     AU_MAIN_TYPE                kAudioUnitType_Effect
     LV2URI                      "https://enkerli.com/plugins/cushion"
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT  "Cushion's own app puts the microphone's sound in the room."
     FORMATS                     ${_cushion_formats}
     COPY_PLUGIN_AFTER_BUILD     ${ENKERLI_INSTALL_PLUGINS})
 
@@ -66,6 +72,11 @@ target_link_libraries(Cushion
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# The desktop tools (no command line on iPadOS)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    return()
+endif()
 
 # cushion-hostcheck: loads the built plugin as a host would and checks it (Plugin/HostCheck.cpp)
 juce_add_console_app(cushion-hostcheck PRODUCT_NAME "cushion-hostcheck")

@@ -71,12 +71,33 @@ Cushion/build/cushion-measure --wav irs/       # also write each impulse respons
 Cushion/build/cushion-measure --sweep          # rerun the steps that chose the voicing (DESIGN.md)
 ```
 
-The plugin (AU and VST3 on macOS, VST3 and LV2 on Linux, VST3 on Windows; no standalone app). JUCE is taken from
-`-DJUCE_PATH=...`, `$JUCE_PATH`, a `JUCE` folder beside the repository, or `/Applications/JUCE`, else fetched (8.0.13):
+The plugin: AU and VST3 on macOS, AUv3 on iPadOS, VST3 and LV2 on Linux, VST3 on Windows. There is no standalone
+app, except the one iPadOS needs around an AUv3. JUCE is taken from `-DJUCE_PATH=...`, `$JUCE_PATH`, a `JUCE`
+folder beside the repository, or `/Applications/JUCE`, else fetched (8.0.13):
 
 ```sh
 cmake -S Cushion -B Cushion/build-plugin -DCMAKE_BUILD_TYPE=Release -DCUSHION_PLUGIN=ON
 cmake --build Cushion/build-plugin
+```
+
+**Trying it on a Mac without building.** Each push builds the AU and the VST3 (Apple Silicon and Intel) and checks
+them with `auval` and the host check: the `cushion` workflow's run on GitHub has a `cushion-macos` download. Unzip
+`Cushion.component.zip` into `~/Library/Audio/Plug-Ins/Components/` and `Cushion.vst3.zip` into
+`~/Library/Audio/Plug-Ins/VST3/`. They are not notarized, so macOS blocks a downloaded copy until its quarantine
+flag is cleared:
+
+```sh
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Cushion.component ~/Library/Audio/Plug-Ins/VST3/Cushion.vst3
+```
+
+**On an iPad.** CI builds the AUv3 unsigned, which proves it builds but cannot be installed. To put it on an iPad,
+generate an Xcode project on a Mac, choose your team for the `Cushion_Standalone` and `Cushion_AUv3` targets
+(Signing & Capabilities; a free Apple ID works, for 7 days at a time), and run `Cushion_Standalone` on the iPad.
+Hosts such as AUM, Loopy Pro or Logic for iPad then list Cushion as an effect.
+
+```sh
+cmake -S Cushion -B Cushion/build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCUSHION_PLUGIN=ON
+open Cushion/build-ios/Cushion.xcodeproj
 ```
 
 Built plugins are copied into the user plug-in folders (`~/Library/Audio/Plug-Ins/` on macOS);

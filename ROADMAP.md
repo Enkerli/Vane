@@ -329,7 +329,8 @@ what is a detail, what belongs to a patch rather than the panel.
 - **Cushion** (`Cushion/`): a reverb for wind and voice sections, as a separate effect
   plugin (so not an onboard effect). 0.3.0: the core, its measurements and a plugin with
   its own panel (decay across frequency, the reflections; light or dark) are built; it has not been heard
-  yet. Next: listening (its docs/DESIGN.md has a plan), a macOS build. What it learns may feed back into
+  yet. CI builds it for macOS (AU, VST3; auval) and iPadOS (AUv3, unsigned) too. Next: listening (its
+  docs/DESIGN.md has a plan), timing it on a Pi and an iPad. What it learns may feed back into
   Room (Room measures as ringing and slow to fuse next to it).
 - CLAP format via `clap-juce-extensions`
 - Microtonal chord generation (generated voices tuned to JI ratios of the played note)

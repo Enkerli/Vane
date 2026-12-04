@@ -1,5 +1,8 @@
-# Cushion (the reverb in Cushion/): its core's tests, then the plugin built on Linux (JUCE 8.0.13, fetched) and
-# loaded as a host would load it (cushion-hostcheck, VST3 and LV2). The main build (ci.yml) is Vane's.
+# Cushion (the reverb in Cushion/): its core's tests, then the plugin (JUCE 8.0.13, fetched):
+# - Linux: VST3 and LV2, loaded as a host would load it (cushion-hostcheck), the panel drawn;
+# - macOS: AU and VST3 (Apple Silicon and Intel in one), checked by auval and the host check, and uploaded to try;
+# - iPadOS: the AUv3 in its app, built unsigned (it proves the build; installing on an iPad needs Xcode and a team).
+# The main build (ci.yml) is Vane's.
 name: cushion
 on:
   push:
@@ -46,3 +49,46 @@ jobs:
         with:
           name: cushion-panel
           path: cushion-panel*.png
+
+  plugin-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # (installed into ~/Library/Audio/Plug-Ins on the runner, where auval looks)
+      - name: Build the plugin (AU, VST3) and the host check
+        run: |
+          cmake -S Cushion -B Cushion/build-plugin -DCMAKE_BUILD_TYPE=Release -DCUSHION_PLUGIN=ON \
+            -DENKERLI_INSTALL_PLUGINS=ON -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build Cushion/build-plugin --config Release --parallel 3 --target Cushion_AU Cushion_VST3 cushion-hostcheck
+      - name: auval (Apple's own check of an Audio Unit)
+        run: |
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -v aufx Cush Enke
+      - name: Load the VST3 as a host would
+        run: |
+          Cushion/build-plugin/cushion-hostcheck_artefacts/Release/cushion-hostcheck \
+            Cushion/build-plugin/Cushion_artefacts/Release/VST3/Cushion.vst3
+      # (ditto keeps the bundles whole: their signatures and executable bits)
+      - name: Package
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent Cushion/build-plugin/Cushion_artefacts/Release/AU/Cushion.component dist/Cushion.component.zip
+          ditto -c -k --keepParent Cushion/build-plugin/Cushion_artefacts/Release/VST3/Cushion.vst3 dist/Cushion.vst3.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cushion-macos
+          path: dist/*.zip
+          retention-days: 30
+
+  plugin-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for iPadOS (the AUv3 inside its app; unsigned)
+        run: |
+          cmake -S Cushion -B Cushion/build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+            -DCUSHION_PLUGIN=ON -DENKERLI_INSTALL_PLUGINS=OFF
+          cmake --build Cushion/build-ios --config Release --target Cushion_Standalone -- \
+            -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: The AUv3 is inside the app
+        run: find Cushion/build-ios -name "*.appex" -path "*Cushion.app*" | grep -q . && find Cushion/build-ios -name "*.appex"
