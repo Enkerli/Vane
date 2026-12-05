@@ -179,8 +179,7 @@ void SynthVoice::noteStarted()
     // even when PB was already active before the note started.
     {
         const float stdRange = paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f;
-        const float kBend = isStandardChannel(note.midiChannel) ? stdRange
-                            : (paramPBRange ? paramPBRange->load() : 48.0f);
+        const float kBend = bendRangeFor(note.midiChannel);
         float pm = std::pow(2.0f, (pitchbend * kBend + masterBend * stdRange) / 12.0f);
         if (!std::isfinite(pm) || pm <= 0.0f) pm = 1.0f;
         smoothedPitchMult.setCurrentAndTargetValue(pm);
@@ -705,10 +704,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
     //   on 3) is the same case: its notes arrive on a member channel, so JUCE hands
     //   us its bend as per-note pitchbend, but it means 2 st, not 48. The rig marks
     //   those channels (isStandardChannel); only the range changes, not the value.
-    const bool  useStandardRange = isStandardChannel(currentlyPlayingNote.midiChannel);
-    const float kBendRangeSemitones = useStandardRange
-                                      ? (paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f)
-                                      : (paramPBRange       ? paramPBRange->load()       : 48.0f);
+    const float kBendRangeSemitones = bendRangeFor(currentlyPlayingNote.midiChannel);
     // The master channel's bend on a member-channel note, at the standard range like channel 1's own notes.
     const float masterSemis = masterBend * (paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f);
     float totalSemitones = pitchbend * kBendRangeSemitones + masterSemis

@@ -718,7 +718,7 @@ target_sources(VaneSelfTest PRIVATE
     Source/Profile/ProfileManager.cpp Source/WebUI/WebVaneEditor.cpp
     Source/Tests/ModMatrixTests.cpp Source/Tests/StringSafetyTests.cpp Source/Tests/TuningTests.cpp
     Source/Tests/TransientTests.cpp Source/Tests/WavetableTests.cpp Source/Tests/ChordTests.cpp
-    Source/Tests/Cc14Tests.cpp Source/Tests/ReedModelTests.cpp Source/Tests/TakeKeeperTests.cpp Source/Tests/PresetFactsTests.cpp)
+    Source/Tests/Cc14Tests.cpp Source/Tests/ReedModelTests.cpp Source/Tests/TakeKeeperTests.cpp Source/Tests/PresetFactsTests.cpp Source/Tests/HostSetupTests.cpp)
 target_include_directories(VaneSelfTest PRIVATE Source MiniSax/Source WindCore "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(VaneSelfTest PUBLIC
     JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1

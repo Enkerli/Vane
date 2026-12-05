@@ -27,6 +27,16 @@ namespace vane::reedmodel
     }
     static constexpr int kFirstExtra = 2;   // the first pack's first model
 
+    // The model a new instance starts on: WindCore, unless a pack built in names one of the models
+    // (Registration::defaultModel). The last pack that names one wins.
+    inline int defaultIndex()
+    {
+        int index = WindCore;
+        for (const auto& r : reedpack::registry())
+            if (r.defaultModel.isNotEmpty() && names().contains (r.defaultModel)) index = names().indexOf (r.defaultModel);
+        return index;
+    }
+
     // `raw` is the parameter's raw value (the choice index as a float).
     inline bool is (float raw, Index m) noexcept { return juce::roundToInt (raw) == m; }
 

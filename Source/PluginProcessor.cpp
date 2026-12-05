@@ -79,6 +79,7 @@ VaneProcessor::VaneProcessor()
                                       pGlideMode, pGlideCurve,
                                       pNoiseBlend, pNoiseType, pFold, pInharm, pSync));
 
+    keepZoneAt.reserve(32);   // processBlock: never allocates
     // Lower zone: channel 1 is master, channels 2–16 are member channels
     juce::MPEZoneLayout zone;
     zone.setLowerZone(15);
@@ -154,6 +155,7 @@ VaneProcessor::VaneProcessor()
                 v->setReedPacks(packForModel.data(), indexInPack.data(), SynthVoice::kMaxModels);
                 v->setMasterBendRange(&masterBendRange, &perNoteBendRange);
                 v->setStandardChannels(&routeStdMask, &hostMpe);
+                v->setChannelBendRanges(channelBendRange.data());
                 v->setVoiceParams(apvts.getRawParameterValue("voiceTongue"), apvts.getRawParameterValue("voiceChiff"), apvts.getRawParameterValue("voiceVowel"), apvts.getRawParameterValue("voiceBreath"), apvts.getRawParameterValue("voiceUpper"));
                 v->setGlideLUT(glideLUT.data());
                 v->setChordParams(apvts.getRawParameterValue("unisonMode"),
@@ -879,6 +881,7 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     // pressure values are collected here and reach the mod matrix where they happen, between
     // the render segments below.
     numControls = 0;
+    keepZoneAt.clear();
     for (const auto meta : midi) {
         auto msg = meta.getMessage();
         const int  ch      = msg.getChannel();              // 1..16, or 0 if none
@@ -915,6 +918,23 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
                 {
                     hostMpe.store (msg.getControllerValue() > 0, std::memory_order_relaxed);
                     midiProbe.rpn6.fetch_add (1, std::memory_order_relaxed);
+                    // MPE off (0 member channels on channel 1): JUCE's lower zone would then use channel 1
+                    // only, and notes on 2..16 would be dropped. Vane keeps its 15-member zone instead (the
+                    // synth's copy of the message asks for 15); hostMpe says MPE is off, so the rig decides
+                    // which channels are standard, as before any MPE message.
+                    if (ch == 1 && msg.getControllerValue() == 0 && keepZoneAt.size() < keepZoneAt.capacity())
+                        keepZoneAt.push_back (meta.samplePosition);
+                }
+                // Pitch-bend sensitivity (RPN 0) on a channel: its notes bend by that range (CC 6 semitones,
+                // CC 38 cents). A section sends 2 on each part's channel, MPE 48 on the member channels.
+                else if (cc == 6 && rpnMsb[ch - 1] == 0 && rpnLsb[ch - 1] == 0)
+                    channelBendRange[(size_t) (ch - 1)].store ((float) msg.getControllerValue(), std::memory_order_relaxed);
+                else if (cc == 38 && rpnMsb[ch - 1] == 0 && rpnLsb[ch - 1] == 0)
+                {
+                    auto& r = channelBendRange[(size_t) (ch - 1)];
+                    const float semis = std::floor (r.load (std::memory_order_relaxed));
+                    if (semis > 0.0f || msg.getControllerValue() > 0)
+                        r.store (semis + msg.getControllerValue() / 100.0f, std::memory_order_relaxed);
                 }
             }
             // 14-bit pairs (CC n + CC n+32) become one control at 14 bits; every
@@ -1020,18 +1040,26 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
     // Rig routing: a channel's note-ons sound only if its "notes" role is on.
     // Default mask 0xFFFF passes everything through unchanged (no extra copy).
     const uint16_t nmask = routeNotesMask.load (std::memory_order_relaxed);
+    // The host turning MPE off (see keepZoneAt above): the synth's copy asks for 15 member channels.
     juce::MidiBuffer forSynth;
-    if (nmask != 0xFFFF) {
+    const bool copyForSynth = nmask != 0xFFFF || ! keepZoneAt.empty();
+    if (copyForSynth) {
+        size_t zoneMsg = 0;
         for (const auto meta : midi) {
-            const auto m = meta.getMessage();
+            auto m = meta.getMessage();
             if (m.isNoteOnOrOff()) {
                 const int c = m.getChannel();
                 if (c >= 1 && c <= 16 && ! (nmask & (1u << (c - 1)))) continue;  // drop note
             }
+            if (zoneMsg < keepZoneAt.size() && m.isControllerOfType (6) && m.getChannel() == 1
+                && m.getControllerValue() == 0 && meta.samplePosition == keepZoneAt[zoneMsg]) {
+                m = juce::MidiMessage::controllerEvent (1, 6, 15);
+                ++zoneMsg;
+            }
             forSynth.addEvent (m, meta.samplePosition);
         }
     }
-    const juce::MidiBuffer& synthMidi = nmask == 0xFFFF ? midi : forSynth;
+    const juce::MidiBuffer& synthMidi = copyForSynth ? forSynth : midi;
 
     // Render in segments split at controller / channel-pressure events, so voices see
     // breath and expression where they happen rather than the block's last value (a
@@ -1243,6 +1271,21 @@ void VaneProcessor::migrateLegacyRoutingToSlots(const juce::XmlElement& xml)
         setSlot(slot, 0, 0, 0.0f, 0);
 }
 
+// The rig's channel routing as the panel last compiled it (setMidiRouting), or, for a state saved before it
+// was kept, the notes and mod channels its rig names (which controllers are standard is the panel's catalog;
+// such a state keeps channel 1 only until the panel opens). A state with neither accepts every channel.
+void VaneProcessor::restoreMidiRouting()
+{
+    const auto& st = apvts.state;
+    if (st.hasProperty ("routeNotes")) {
+        setMidiRouting ((int) st.getProperty ("routeNotes"), (int) st.getProperty ("routeMod", 0xFFFF),
+                        (int) st.getProperty ("routeStd", 0x0001), false);
+        return;
+    }
+    const auto masks = vane::rigMasks (st.getProperty ("rig").toString());
+    setMidiRouting (masks.notes, masks.mod, 0x0001, false);
+}
+
 void VaneProcessor::setStateInformation(const void* data, int size)
 {
     if (auto xml = getXmlFromBinary(data, size))
@@ -1277,6 +1320,7 @@ void VaneProcessor::loadStateXml(const juce::XmlElement& loaded)
     restoreAllSlotCurves();   // rebuild each slot's editable response-curve LUT
     restoreGlideCurve();      // rebuild the glide trajectory LUT
     restoreChordSeqs();       // rebuild rotating-chord sequences
+    restoreMidiRouting();     // the rig's channels, before the panel is opened
 
     // ── Routing migration (pre-slot → generic slots) ─────────────────────────
     // Presets saved before the slot system carry no routingV tag and store the
@@ -1907,7 +1951,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout VaneProcessor::createParamet
     // character controls (WindCore/README.md).
     layout.add(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"waveguideModel", 1}, "Waveguide Model",
-        vane::reedmodel::names(), vane::reedmodel::WindCore));   // WindCore unless a preset says otherwise
+        vane::reedmodel::names(), vane::reedmodel::defaultIndex()));   // WindCore unless a pack or preset says otherwise
     // Extra reed models built in (ReedModelPack.h) add their own parameters here.
     for (const auto& r : vane::reedpack::registry())
         if (r.addParameters) r.addParameters(layout);
