@@ -152,6 +152,8 @@ private:
     juce::String idleHint;
     juce::TextButton lookButton;
     juce::ComboBox engineBox;
+    juce::ComboBox presetBox;         // the factory presets (Source/Presets.h)
+    void showPreset();                // its text: the preset, and "(edited)" once a knob has moved
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> engineAttachment;
     int shownEngine = -2;             // the engine the displays show (-1 live, else the IR; -2 not yet)
     bool shownIrReady = false;

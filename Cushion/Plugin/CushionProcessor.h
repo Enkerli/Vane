@@ -3,6 +3,7 @@
 // panel (CushionEditor.h). Every parameter's name and label is plain ASCII (Vane's
 // rule, CLAUDE.md: a DAW shows these in automation lanes, and JUCE asserts on non-ASCII literals).
 #include "CushionReverb.h"
+#include "Presets.h"
 #include "References.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -35,11 +36,14 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override;
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return "Default"; }
+    // the factory presets (Source/Presets.h), as a host's preset menu lists them
+    int getNumPrograms() override;
+    int getCurrentProgram() override;
+    void setCurrentProgram (int) override;
+    const juce::String getProgramName (int) override;
     void changeProgramName (int, const juce::String&) override {}
+    // whether the knobs still hold preset i's values (the panel says "edited" when they don't)
+    bool matchesPreset (int i) const;
 
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;

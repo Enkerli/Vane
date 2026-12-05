@@ -586,6 +586,22 @@ CushionEditor::CushionEditor (CushionProcessor& p)
         "each at Cushion's level. With an IR, only MIX, PRE-DELAY, WIDTH and TONE act."));
     engineAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.state, "engine", engineBox);
     addAndMakeVisible (engineBox);
+
+    // PRESET: the factory presets; choosing one sets every knob (MIX too) and the live engine
+    for (int i = 0; i < cushion::presets::kCount; ++i)
+        presetBox.addItem (cushion::presets::kAll[i].name, i + 1);
+    presetBox.getProperties().set ("hint", juce::String ("Preset: rooms of the same kind, from a practice booth to "
+        "a softened chapel, and a few uses (a section's glue, a soloist's halo, a send). Each sets every knob, MIX too."));
+    presetBox.onChange = [this]
+    {
+        const int i = presetBox.getSelectedId() - 1;
+        if (i < 0) return;
+        proc.setCurrentProgram (i);
+        hint.setText (juce::String (cushion::presets::kAll[i].name) + ": " + cushion::presets::kAll[i].what,
+                      juce::dontSendNotification);
+        showPreset();
+    };
+    addAndMakeVisible (presetBox);
     {
         juce::PropertiesFile settings (settingsFile());
         theme = themeFrom (settings.getValue ("look", "system"));
@@ -620,6 +636,19 @@ CushionEditor::~CushionEditor()
 void CushionEditor::timerCallback()
 {
     refreshDisplays();
+    showPreset();
+}
+
+void CushionEditor::showPreset()
+{
+    const int i = proc.getCurrentProgram();
+    const juce::String name (cushion::presets::kAll[i].name);
+    const juce::String text = proc.matchesPreset (i) ? name : name + " (edited)";
+    if (presetBox.getText() != text)
+    {
+        presetBox.setSelectedId (0, juce::dontSendNotification);
+        presetBox.setText (text, juce::dontSendNotification);
+    }
 }
 
 void CushionEditor::refreshDisplays()
@@ -748,8 +777,9 @@ void CushionEditor::paint (juce::Graphics& g)
     g.drawText ("Cushion", juce::Rectangle<float> (24 * s, 12 * s, 200 * s, 34 * s), juce::Justification::centredLeft);
     g.setColour (pal.muted);
     g.setFont (font (13.5f * s));
-    g.drawText ("a warm room for wind and voice sections: carpet, fabric, wood",
-                juce::Rectangle<float> (150 * s, 16 * s, 600 * s, 28 * s), juce::Justification::centredLeft);
+    g.drawFittedText ("a warm room for wind and voice sections",
+                      juce::Rectangle<float> (150 * s, 16 * s, juce::jmax (0.0f, (float) presetBox.getX() - 160 * s), 28 * s).toNearestInt(),
+                      juce::Justification::centredLeft, 1);
     // the groups
     for (const auto& gr : groups)
     {
@@ -773,7 +803,8 @@ void CushionEditor::resized()
     auto area = getLocalBounds();
     area.removeFromTop (px (56));
     lookButton.setBounds (juce::Rectangle<int> (getWidth() - px (24) - px (112), px (15), px (112), px (26)));
-    engineBox.setBounds (juce::Rectangle<int> (lookButton.getX() - px (12) - px (250), px (15), px (250), px (26)));
+    engineBox.setBounds (juce::Rectangle<int> (lookButton.getX() - px (12) - px (230), px (15), px (230), px (26)));
+    presetBox.setBounds (juce::Rectangle<int> (engineBox.getX() - px (12) - px (230), px (15), px (230), px (26)));
     hint.setBounds (area.removeFromBottom (px (44)).reduced (px (28), px (10)));
     area.reduce (px (24), 0);
     area.removeFromBottom (px (6));
