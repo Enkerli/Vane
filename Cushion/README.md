@@ -84,6 +84,11 @@ for fine steps. The window scales from 75% to 150%. DESIGN.md, "The panel", has 
 | Room | 1–64 (1) | another room of the same kind: other reflection times, delays and signs |
 | Engine | Cushion (live), or an IR | the live reverb, or a reference impulse response played by convolution |
 
+**Presets.** Ten factory presets (`Source/Presets.h`): rooms of the same kind, from a practice booth to a softened
+chapel, and a few uses (Section glue, Soloist's halo, a send version of the default, all wet). A host's preset menu
+lists them (they are the plugin's programs), and so does the panel's PRESET menu, which says "(edited)" once a knob
+has moved. Each sets every knob, MIX included, and the live engine. They are starting points, not yet judged by ear.
+
 Any knob can move while the sound plays, by hand or by automation, without a click or a zipper: gains and decay times
 glide, the reflections and the pre-delay crossfade to their new pattern, Size glides the delay lengths (the tail
 bends in pitch a little while it moves, as a tape would), and a new Room is a second network that takes the input

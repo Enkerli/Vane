@@ -94,6 +94,58 @@ CushionProcessor::~CushionProcessor()
     stopThread (2000);
 }
 
+// ── The factory presets ──────────────────────────────────────────────────────
+// The preset last chosen is kept in the state ("preset"), so a session reopens with its name.
+namespace
+{
+// a preset's value for each parameter, in the parameter's own units (TONE is -1..1 here, 0..1 in the core)
+std::vector<std::pair<const char*, float>> valuesOf (const cushion::Params& p)
+{
+    return { { "mix", p.mix }, { "size", p.size }, { "decay", p.decay }, { "low", p.low },
+             { "warmth", p.warmth }, { "air", p.air }, { "early", p.early }, { "diffusion", p.diffusion },
+             { "predelay", p.predelay }, { "motion", p.motion }, { "width", p.width },
+             { "tone", p.tone * 2.0f - 1.0f }, { "seed", (float) p.seed }, { "engine", 0.0f } };
+}
+} // namespace
+
+int CushionProcessor::getNumPrograms() { return cushion::presets::kCount; }
+
+int CushionProcessor::getCurrentProgram()
+{
+    return juce::jlimit (0, cushion::presets::kCount - 1, (int) state.state.getProperty ("preset", 0));
+}
+
+const juce::String CushionProcessor::getProgramName (int i)
+{
+    return juce::isPositiveAndBelow (i, cushion::presets::kCount) ? juce::String (cushion::presets::kAll[i].name)
+                                                                 : juce::String();
+}
+
+void CushionProcessor::setCurrentProgram (int i)
+{
+    if (! juce::isPositiveAndBelow (i, cushion::presets::kCount))
+        return;
+    state.state.setProperty ("preset", i, nullptr);
+    for (const auto& [id, v] : valuesOf (cushion::presets::kAll[i].p))
+        if (auto* prm = state.getParameter (id))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+            prm->endChangeGesture();
+        }
+}
+
+bool CushionProcessor::matchesPreset (int i) const
+{
+    if (! juce::isPositiveAndBelow (i, cushion::presets::kCount))
+        return false;
+    for (const auto& [id, v] : valuesOf (cushion::presets::kAll[i].p))
+        if (auto* prm = state.getParameter (id))
+            if (std::abs (prm->getValue() - prm->convertTo0to1 (v)) > 0.002f)
+                return false;
+    return true;
+}
+
 int CushionProcessor::engineIr() const
 {
     return juce::jlimit (0, (int) cushion::refs::kKinds, juce::roundToInt (pEngine->load())) - 1;

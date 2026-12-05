@@ -10,7 +10,7 @@
 
 int main (int argc, char** argv)
 {
-    if (argc < 2) { std::printf ("usage: cushion-snapshot out.png [scale] [param=value ...]\n"); return 2; }
+    if (argc < 2) { std::printf ("usage: cushion-snapshot out.png [scale] [look=dark] [preset=N] [param=value ...]\n"); return 2; }
     juce::ScopedJuceInitialiser_GUI gui;
     CushionProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000, 512);
@@ -22,6 +22,7 @@ int main (int argc, char** argv)
         const juce::String a (argv[i]);
         if (! a.contains ("=")) { scale = a.getFloatValue(); continue; }
         if (a.startsWith ("look=")) { look = a.endsWith ("dark") ? cushionui::Theme::dark : cushionui::Theme::light; continue; }
+        if (a.startsWith ("preset=")) { proc.setCurrentProgram (a.fromFirstOccurrenceOf ("=", false, false).getIntValue()); continue; }
         if (auto* p = proc.state.getParameter (a.upToFirstOccurrenceOf ("=", false, false)))
             p->setValueNotifyingHost (p->convertTo0to1 (a.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
         else std::printf ("no parameter %s\n", a.toRawUTF8());

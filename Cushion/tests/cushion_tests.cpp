@@ -3,7 +3,9 @@
 // The thresholds and what they stand for: docs/DESIGN.md, "What is measured".
 #include "Analysis.h"
 #include "CushionReverb.h"
+#include "Presets.h"
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -254,6 +256,37 @@ static void preDelayQuiet()
     CHECK (moving <= std::max (held + 6.0, -75.0), "the IR mode's pre-delay, moving: %.1f dB above 4 kHz (held %.1f)", moving, held);
 }
 
+// Every factory preset is within the knobs' ranges, and its room is stable and dies away
+static void presetsSound()
+{
+    for (const auto& pr : presets::kAll)
+    {
+        const Params& p = pr.p;
+        const bool inRange = p.mix >= 0 && p.mix <= 1 && p.size >= 0 && p.size <= 1 && p.decay >= 0.2f && p.decay <= 4
+            && p.low >= 0.5f && p.low <= 1.5f && p.warmth >= 0 && p.warmth <= 1 && p.air >= 0.5f && p.air <= 1.5f
+            && p.early >= 0 && p.early <= 1 && p.diffusion >= 0 && p.diffusion <= 1 && p.predelay >= 0
+            && p.predelay <= 60 && p.motion >= 0 && p.motion <= 1 && p.width >= 0 && p.width <= 1 && p.tone >= 0
+            && p.tone <= 1 && p.seed >= 1 && p.seed <= 64;
+        CHECK (inRange, "preset %s: a knob out of its range", pr.name);
+        const auto L = impulse (p, p.decay * 2 + 0.5);
+        double first = 0, last = 0;
+        bool finite = true;
+        const size_t w = (size_t) (0.2 * kFs);
+        for (size_t i = 0; i < L.size(); ++i)
+        {
+            finite = finite && std::isfinite (L[i]);
+            if (i < w) first += (double) L[i] * L[i];
+            if (i >= L.size() - w) last += (double) L[i] * L[i];
+        }
+        const double db = 10 * std::log10 ((last + 1e-30) / (first + 1e-30));
+        CHECK (finite && db < -40, "preset %s: the last 0.2 s at %.1f dB of the first", pr.name, db);
+    }
+    const Params d;
+    const Params& r = presets::kAll[0].p;
+    CHECK (r.mix == d.mix && r.size == d.size && r.decay == d.decay && r.warmth == d.warmth && r.seed == d.seed,
+           "the first preset is the core's defaults");
+}
+
 int main (int argc, char**)
 {
 #if defined(__SSE__) || defined(__x86_64__)
@@ -271,6 +304,7 @@ int main (int argc, char**)
     quietChanges (argc > 1);
     bandsSetKnobs();
     preDelayQuiet();
+    presetsSound();
     std::printf (fails ? "cushion-tests: %d failures\n" : "cushion-tests: ok\n", fails);
     return fails != 0;
 }
