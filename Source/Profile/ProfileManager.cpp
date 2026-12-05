@@ -1,4 +1,5 @@
 #include "ProfileManager.h"
+#include "VaneIdentity.h"
 
 ProfileManager::ProfileManager(juce::AudioProcessorValueTreeState& a)
     : apvts(a)
@@ -7,7 +8,7 @@ ProfileManager::ProfileManager(juce::AudioProcessorValueTreeState& a)
 juce::File ProfileManager::getProfilesDirectory() const
 {
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-               .getChildFile("Vane")
+               .getChildFile(VANE_DATA_FOLDER)
                .getChildFile("Profiles");
 }
 

@@ -7,6 +7,7 @@
 #if !VANE_HEADLESS
 
 #include "WebVaneEditor.h"
+#include "VaneIdentity.h"
 #include <BinaryDataWebUI.h>
 #if VANE_EXTRA_PANEL
  #include <BinaryDataExtraPanel.h>
@@ -122,7 +123,7 @@ WebVaneEditor::provideResource (const juce::String& path)
  */
 static juce::File panelStoreFile()
 {
-    auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Vane");
+    auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile (VANE_DATA_FOLDER);
     dir.createDirectory();
     return dir.getChildFile ("Panel.json");
 }
@@ -175,6 +176,8 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
             { return WebVaneEditor::provideResource (path); },
             WebBrowserComponent::getResourceProviderRoot())
         .withUserScript (buildStampScript())
+        // The name this build runs under (Vane, or a variant's own: CMakeLists.txt, "Identity").
+        .withUserScript ("window.__VANE_PRODUCT__ = " + juce::JSON::toString (juce::String (JucePlugin_Name)) + ";")
        #if defined(VANE_FX) && VANE_FX
         // Tells the page it is Vane FX: Played by then says "audio in" (music-suite apps/vane, isFx()).
         .withUserScript ("window.__VANE_FX__ = true;")

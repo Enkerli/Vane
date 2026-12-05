@@ -50,3 +50,28 @@ A pack's models take **control frames**, not samples:
 The models are numbered after MiniSax (0) and WindCore (1), in the order the packs register. Saves
 carry the model's name, so a preset made with an extra model opens on it in any build that has it. In a
 build without it, the preset opens on WindCore and the player is told.
+
+## Installing beside Vane
+
+A build with extra models has Vane's identity unless told otherwise, so installing it replaces Vane. To keep
+both, give the build its own identity (CMakeLists.txt, "Identity"):
+
+```sh
+cmake -S . -B build-variant -DVANE_EXTRA_MODELS_DIR=/path/to/pack \
+      -DVANE_PRODUCT_NAME="Vane Plus" -DVANE_PLUGIN_CODE=VApl -DVANE_FX_PLUGIN_CODE=VApf \
+      -DVANE_BUNDLE_ID=com.example.VanePlus -DVANE_ICON_DIR=/path/to/icons \
+      -DVANE_BUILD_CUSHION=OFF
+```
+
+- **Names:** `VANE_PRODUCT_NAME` names the plugin, its app and its bundles; `VANE_FX_PRODUCT_NAME`
+  defaults to that name plus " FX".
+- **Codes:** `VANE_PLUGIN_CODE` and `VANE_FX_PLUGIN_CODE` are the AU subtypes (four characters, at least one
+  capital); JUCE derives the VST3 ids from them. `VANE_BUNDLE_ID` and `VANE_FX_BUNDLE_ID` (default: the
+  bundle id plus "FX") are also the CLAP ids.
+- **Data:** `VANE_DATA_FOLDER` (default: the product name) holds presets, profiles, chord sets, the panel's
+  settings and takes, so the two builds keep separate libraries. Preset files are the same format: copy
+  one across to open it in the other build.
+- **Icon:** `VANE_ICON_DIR` holds `vane-1024.png` and `vane-128.png`.
+- **Sessions:** hosts remember a plugin by its codes, so a session saved with one build opens in that build.
+
+The page learns the name it runs under from `window.__VANE_PRODUCT__`.

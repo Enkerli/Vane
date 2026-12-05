@@ -1,4 +1,5 @@
 #include "PresetManager.h"
+#include "VaneIdentity.h"
 #include "Synth/ReedModel.h"
 
 PresetManager::PresetManager(juce::AudioProcessorValueTreeState& a)
@@ -8,7 +9,7 @@ PresetManager::PresetManager(juce::AudioProcessorValueTreeState& a)
 juce::File PresetManager::getPresetsDirectory() const
 {
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-               .getChildFile("Vane")
+               .getChildFile(VANE_DATA_FOLDER)
                .getChildFile("Presets");
 }
 
