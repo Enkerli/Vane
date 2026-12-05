@@ -54,6 +54,10 @@ juce_add_plugin(Cushion
     VST3_CATEGORIES             Fx Reverb
     AU_MAIN_TYPE                kAudioUnitType_Effect
     LV2URI                      "https://enkerli.com/plugins/cushion"
+    # the icon (Assets/icon/cushion-icon.svg, rendered with music-suite's render-icon.swift): the iPadOS app and
+    # its AUv3 show it; JUCE makes the platform's icon sets from these two
+    ICON_BIG                    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon/cushion-1024.png"
+    ICON_SMALL                  "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon/cushion-128.png"
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT  "Cushion's own app puts the microphone's sound in the room."
     FORMATS                     ${_cushion_formats}
@@ -89,11 +93,11 @@ target_compile_definitions(cushion-hostcheck PRIVATE
     JUCE_PLUGINHOST_LV2=1
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0)
-target_link_libraries(cushion-hostcheck PRIVATE juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
+target_link_libraries(cushion-hostcheck PRIVATE cushion_core juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
 
 # cushion-snapshot: the panel drawn to a PNG (for the docs, and to look at it without a host)
 juce_add_console_app(cushion-snapshot PRODUCT_NAME "cushion-snapshot")
 target_sources(cushion-snapshot PRIVATE Plugin/Snapshot.cpp Plugin/CushionProcessor.cpp Plugin/CushionEditor.cpp)
 target_include_directories(cushion-snapshot PRIVATE Plugin)
 target_compile_definitions(cushion-snapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-target_link_libraries(cushion-snapshot PRIVATE cushion_core juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags)
+target_link_libraries(cushion-snapshot PRIVATE cushion_core juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)

@@ -9,9 +9,12 @@ lows don't boom, and no single resonance rings out. A cushion for the sound, the
 - [docs/DESIGN.md](docs/DESIGN.md): the brief read as goals, the signal path, what is measured, how the
   measurements chose the voicing, the results against reference reverbs, and a listening plan.
 
-**Status: 0.3.0.** Done:
+**Status: 0.4.0.** Done:
 - the core, with its measurements and tests;
-- the plugin, with its own panel, light (paper and ink) or dark like the rest of the suite.
+- the plugin, with its own panel, light (paper and ink) or dark like the rest of the suite;
+- (0.4.0, from the first tests) every knob moves without a noise of its own, measured; an **Engine** menu that plays
+  the reference impulse responses by convolution beside the live reverb; the decay display's points can be dragged;
+  Air Decay; an icon.
 
 **It has not been judged by ear yet.** The measures say the tail is smooth, decays on target and leaves a tuned note
 alone. Whether it sounds like the room is the next question (DESIGN.md, "Listening").
@@ -45,9 +48,19 @@ The knobs sit in four groups by what they change:
 
 Mix has its own big knob. Two displays show the room the knobs made:
 - **Decay across frequency**: the room's decay time from 60 Hz to 16 kHz (blue), computed from the filters actually
-  built, against what Decay, Low Decay and Warmth aim at (amber dots).
+  built, against what Decay, Low Decay, Warmth and Air Decay aim at (amber dots). **Drag a dot** up or down to set
+  that band's decay: LOWS sets Low Decay, MIDS sets Decay, HIGHS sets Warmth (the air follows), AIR sets Air Decay.
+  The knobs follow, and a host records the drag as their automation. Double-click a dot for its default.
 - **Early reflections and the tail**: each reflection as a stem (left above, right below), the pre-delay, and when
   the tail starts.
+
+**Engine** (top right, beside Look) plays Cushion live, or one of the impulse responses it was measured against
+(below, "Listening to the impulse responses"), by convolution, so they can be compared by ear on the same track. Each
+IR is brought to the energy of Cushion's own, so a switch compares rooms, not levels; a switch crossfades. With an IR,
+Mix, Pre-delay, Width and Tone act as they do live; the knobs that shape the room are shown faint, and the displays
+show the IR: its decay per octave (T30, measured) and its first 150 ms.
+
+![Engine: an impulse response (Vane's Room)](docs/media/panel-ir.png)
 
 A line at the bottom says what the control under the pointer does. Double-click a knob for its default; Shift-drag
 for fine steps. The window scales from 75% to 150%. DESIGN.md, "The panel", has more.
@@ -61,6 +74,7 @@ for fine steps. The window scales from 75% to 150%. DESIGN.md, "The panel", has 
 | Decay | 0.2–4 s (1.1) | the decay time in the mids (500 Hz–1 kHz) |
 | Low Decay | 0.5–1.5× (0.9) | the lows' decay against the mids' (under 1: wood panels take bass, no boom) |
 | Warmth | 0–100% (60) | how much sooner the highs and the air die (carpet, fabric); also darkens the later reflections |
+| Air Decay | 0.5–1.5× (1) | the air's decay (~10 kHz) against what Warmth gives it |
 | Early | 0–100% (70) | the early reflections' level |
 | Diffusion | 0–100% (60) | the reflections smeared (0: distinct; 100: soft bursts) |
 | Pre-delay | 0–60 ms (6) | before the reflections and the tail |
@@ -68,6 +82,12 @@ for fine steps. The window scales from 75% to 150%. DESIGN.md, "The panel", has 
 | Width | 0–100% (80) | the wet's stereo width |
 | Tone | −1 to +1 (0) | the wet's tilt, darker to brighter |
 | Room | 1–64 (1) | another room of the same kind: other reflection times, delays and signs |
+| Engine | Cushion (live), or an IR | the live reverb, or a reference impulse response played by convolution |
+
+Any knob can move while the sound plays, by hand or by automation, without a click or a zipper: gains and decay times
+glide, the reflections and the pre-delay crossfade to their new pattern, Size glides the delay lengths (the tail
+bends in pitch a little while it moves, as a tape would), and a new Room is a second network that takes the input
+over while the old one rings out. `cushion-tests` measures it (DESIGN.md, "Moving a knob").
 
 ## Build
 
@@ -144,13 +164,15 @@ CI (`.github/workflows/cushion.yml`) does the following:
 
 ## Listening to the impulse responses
 
-`cushion-measure --wav DIR` writes 32-bit float stereo impulse responses, 3.5 s at 48 kHz. Any convolution reverb
-can load them to compare versions on real recordings:
+The plugin's **Engine** menu plays these same impulse responses (made by the same code, `Source/References.h`, at
+the session's sample rate; nothing is read from disk). `cushion-measure --wav DIR` writes them as 32-bit float stereo
+files, 3.5 s at 48 kHz, for any other convolution reverb:
 
 | File | What it is |
 | --- | --- |
 | `cushion.wav` | the defaults |
 | `cushion-still.wav` | the same, MOTION 0 (a fixed network) |
+| `cushion-plain.wav` | the same, MOTION 0 and DIFFUSION 0 |
 | `cushion-erfed.wav` | the same network, with the early reflections fed into the tail (the comb that caused the ringing) |
 | `cushion-first.wav` | as first built: 16 lines of 11–41 ms, reflections fed in |
 | `vane-room.wav` | Vane's Room (8 lines), for comparison |
@@ -162,8 +184,10 @@ can load them to compare versions on real recordings:
 | Path | What it is |
 | --- | --- |
 | `Source/CushionReverb.h` | the reverb: header only, no JUCE, real-time safe (allocates only in `prepare`) |
-| `Source/Analysis.h` | the measures (decay times, echo density, ringing, pitch spread, correlation) |
+| `Source/Analysis.h` | the measures (decay times, echo density, ringing, pitch spread, correlation, clicks) |
+| `Source/References.h` | the reference impulse responses (Cushion's variants, Vane's Room, Schroeder's, noise) |
 | `cli/cushion_measure.cpp` | measurements, sweeps, impulse responses |
 | `tests/cushion_tests.cpp` | the core's checks |
 | `Plugin/` | the JUCE plugin (`CushionProcessor`), its panel (`CushionEditor`), its CMake (`Plugin.cmake`), the host check, the snapshot tool |
 | `docs/` | LITERATURE.md, DESIGN.md, and `media/` (the panel's snapshots) |
+| `Assets/icon/` | the icon (SVG, in the music-suite family) and the PNGs the plugin and the iPadOS app use |

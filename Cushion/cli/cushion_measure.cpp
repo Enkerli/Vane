@@ -7,7 +7,7 @@
 // impulse response (stereo, 32-bit float) into DIR, to hear or load into a convolution reverb.
 #include "Analysis.h"
 #include "CushionReverb.h"
-#include "../../Source/Synth/Room.h"   // Vane's Room (the first step, an 8-line FDN): a reference
+#include "References.h"           // the references: Vane's Room, Schroeder's, noise
 
 #include <cstdio>
 #include <array>
@@ -22,10 +22,11 @@
 #endif
 
 using namespace cushion;
+using refs::firstBuilt;
 
 namespace
 {
-using Process = std::function<void (const float*, const float*, float*, float*, int)>;
+using refs::Process;
 
 struct Stereo { std::vector<float> L, R; };
 
@@ -55,45 +56,6 @@ void writeWav (const std::string& path, const Stereo& s, int fs)
     for (uint32_t i = 0; i < n; ++i) { std::fwrite (&s.L[i], 4, 1, f); std::fwrite (&s.R[i], 4, 1, f); }
     std::fclose (f);
 }
-
-// Schroeder's 1962 reverberator: four parallel combs, two allpasses in series (the classic metallic one)
-struct Schroeder
-{
-    std::vector<float> c[4], a[2];
-    int ci[4] {}, ai[2] {};
-    float g[4] {};
-    void prepare (double fs, float t60)
-    {
-        const float ms[4] = { 29.7f, 37.1f, 41.1f, 43.7f }, ams[2] = { 5.0f, 1.7f };
-        for (int k = 0; k < 4; ++k)
-        {
-            c[k].assign ((size_t) std::lround (ms[k] * 0.001 * fs), 0.0f);
-            g[k] = std::pow (10.0f, -3.0f * ms[k] * 0.001f / t60);
-        }
-        for (int k = 0; k < 2; ++k) a[k].assign ((size_t) std::lround (ams[k] * 0.001 * fs), 0.0f);
-    }
-    float process (float x)
-    {
-        float y = 0;
-        for (int k = 0; k < 4; ++k)
-        {
-            float& d = c[k][(size_t) ci[k]];
-            const float o = d;
-            d = x + g[k] * o;
-            ci[k] = (ci[k] + 1) % (int) c[k].size();
-            y += 0.25f * o;
-        }
-        for (int k = 0; k < 2; ++k)
-        {
-            float& d = a[k][(size_t) ai[k]];
-            const float wm = d, wn = y + 0.7f * wm;
-            d = wn;
-            ai[k] = (ai[k] + 1) % (int) a[k].size();
-            y = wm - 0.7f * wn;
-        }
-        return y;
-    }
-};
 
 struct Candidate { std::string name; Process proc; Params target; bool hasTarget; };
 
@@ -142,16 +104,6 @@ void report (const Candidate& c, double fs, const std::string& wavDir)
     std::printf ("  a 440 Hz sine: %.4f%% of the energy more than 2 Hz away\n", 100.0 * analysis::pitchSpread (steady, fs, 440.0));
 }
 // the voicing as first built (before the sweeps), kept to compare against
-Design firstBuilt()
-{
-    Design d;
-    d.lines = 16; d.lineMinMs = 11; d.lineMaxMs = 41;
-    d.erTaps = 32; d.erEndMs = 70;
-    d.erToLate = 0.55f; d.directToLate = 0.35f;
-    d.lateLevel = 0.9f; d.earlyLevel = 0.8f;
-    return d;
-}
-
 // one line a design, averaged over six seeds (six rooms of the kind): for the sweeps that chose the voicing
 struct Sum { double t30 = 0, edt = 0, d7 = 0, d95 = 0, r1 = 0, r2 = 0, lr = 0, spread = 0; };
 Sum measureOnce (Params p, const Design& d, double fs, bool sine)
@@ -283,55 +235,16 @@ int main (int argc, char** argv)
         return 0;
     }
 
-    auto cushion = [fs] (Params p, Design d = {}) {
-        auto r = std::make_shared<Reverb>();
-        p.mix = 1.0f;
-        r->setDesign (d);
-        r->prepare (fs); r->setParams (p); r->reset();
-        return Process ([r] (const float* a, const float* b, float* l, float* rr, int n) { r->process (a, b, l, rr, n); });
-    };
     Params def;
     Params still = def; still.motion = 0;
     Params plain = def; plain.motion = 0; plain.diffusion = 0;
-
-    auto room = std::make_shared<Room>();
-    room->prepare (fs); room->setParams (1.0f, 0.5f, 0.5f);
-    for (int i = 0; i < 4000; ++i) { float a = 0, b = 0; room->process (&a, &b, 1); }   // (its mix glides in)
-    room->reset();
-    Process roomP = [room] (const float* a, const float* b, float* l, float* r, int n) {
-        for (int i = 0; i < n; ++i) { l[i] = a[i]; r[i] = b[i]; }
-        room->process (l, r, n);
-    };
-    auto sch = std::make_shared<Schroeder>();
-    sch->prepare (fs, 1.1f);
-    Process schP = [sch] (const float* a, const float*, float* l, float* r, int n) {
-        for (int i = 0; i < n; ++i) l[i] = r[i] = sch->process (a[i]);
-    };
-    // the control: Gaussian noise decaying at 1.1 s (what a perfectly mixed, colourless tail would measure)
-    auto noise = std::make_shared<std::mt19937> (7);
-    auto t = std::make_shared<size_t> (0);
-    Process noiseP = [noise, t, fs] (const float*, const float*, float* l, float* r, int n) {
-        std::normal_distribution<float> g;
-        for (int i = 0; i < n; ++i, ++*t)
-        {
-            const float env = std::pow (10.0f, -3.0f * (float) ((double) *t / fs) / 1.1f);
-            l[i] = 0.05f * env * g (*noise); r[i] = 0.05f * env * g (*noise);
-        }
-    };
-
     std::printf ("cushion-measure, %.0f Hz. Cushion's defaults: decay %.2f s, low %.2f, warmth %.2f, size %.2f, motion %.2f, diffusion %.2f\n",
                  fs, def.decay, def.low, def.warmth, def.size, def.motion, def.diffusion);
-    Design erFed; erFed.erToLate = 0.55f; erFed.directToLate = 0.35f;
-    const Candidate all[] = {
-        { "cushion", cushion (def), def, true },
-        { "cushion-first", cushion (def, firstBuilt()), def, true },
-        { "cushion-erfed", cushion (def, erFed), def, true },
-        { "cushion-still", cushion (still), still, true },
-        { "cushion-plain", cushion (plain), plain, true },
-        { "vane-room", roomP, {}, false },
-        { "schroeder", schP, {}, false },
-        { "noise", noiseP, {}, false },
-    };
+    // (References.h makes them, so the plugin's IR mode plays the same ones)
+    const Params targets[refs::kKinds] = { def, def, def, still, plain, {}, {}, {} };
+    std::vector<Candidate> all;
+    for (int k = 0; k < refs::kKinds; ++k)
+        all.push_back ({ refs::fileName (k), refs::make (k, fs), targets[k], k <= refs::cushionPlain });
     for (const auto& c : all) report (c, fs, wavDir);
 
     // the cost: ten seconds of noise through the defaults, in 256-sample blocks

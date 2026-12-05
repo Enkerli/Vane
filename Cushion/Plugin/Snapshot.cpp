@@ -26,6 +26,20 @@ int main (int argc, char** argv)
             p->setValueNotifyingHost (p->convertTo0to1 (a.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
         else std::printf ("no parameter %s\n", a.toRawUTF8());
     }
+    // in IR mode, the panel shows the impulse response once it is rendered: play a little, wait for it
+    if (proc.engineIr() >= 0)
+    {
+        juce::AudioBuffer<float> b (2, 512);
+        juce::MidiBuffer m;
+        std::vector<float> l;
+        double r = 0;
+        for (int i = 0; i < 400 && ! proc.irForDisplay (proc.engineIr(), l, r); ++i)
+        {
+            b.clear();
+            proc.processBlock (b, m);
+            juce::Thread::sleep (25);
+        }
+    }
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
     if (auto* ce = dynamic_cast<CushionEditor*> (ed.get())) ce->setTheme (look, false);
     ed->setSize (ed->getWidth(), ed->getHeight());

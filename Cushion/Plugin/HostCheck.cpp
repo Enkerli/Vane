@@ -5,9 +5,12 @@
 //   - an impulse at full mix: a finite tail, which dies (the last 0.25 s at least 40 dB under the first)
 //   - mix 0 passes the input untouched
 //   - the state saved and restored brings the parameters back (VST3; in LV2 the host keeps them)
+//   - ENGINE: an impulse response plays (a tail), and switching between the live reverb and an IR while a
+//     chord plays adds no click (above 4 kHz, against the chord held in either engine)
 //   - mono in, stereo out works (where the host offers that layout)
 //   - the panel opens (where there is a display)
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "Analysis.h"
 
 #include <cstdio>
 
@@ -85,7 +88,7 @@ int main (int argc, char** argv)
         for (auto c : nm + label) ascii = ascii && (juce::juce_wchar) c < 128;
     }
     std::printf ("     parameters: %s\n", names.joinIntoString (", ").toRawUTF8());
-    check (names.size() >= 12 && ascii, "12 parameters, ASCII names and labels");
+    check (names.size() >= 14 && ascii, "14 parameters, ASCII names and labels");
     auto* mix = param (*p, "Mix");
     auto* decay = param (*p, "Decay");
     check (mix != nullptr && decay != nullptr, "Mix and Decay found by name");
@@ -142,6 +145,62 @@ int main (int argc, char** argv)
         check (std::fabs (decay->getValue() - saved) < 1e-4f, "the state saved and restored: Decay back to "
                                                               + decay->getCurrentValueAsText());
     }
+
+    // ENGINE: an impulse response, and the switch to it and back
+    if (auto* engine = param (*p, "Engine"))
+    {
+        const float live = 0.0f, ir = 1.0f / (float) (engine->getNumSteps() - 1);   // (choice 1: Cushion as a fixed IR)
+        auto chord = [fs] (int i) {
+            const double t = i / fs;
+            return (float) (0.25 * std::sin (2 * 3.14159265358979 * 110.0 * t) + 0.2 * std::sin (2 * 3.14159265358979 * 165.0 * t));
+        };
+        mix->setValueNotifyingHost (0.5f);
+        engine->setValueNotifyingHost (ir);
+        render (*p, fs, 2.0, 2, [] (int) { return 0.0f; });          // (the IR rendered and installed)
+        mix->setValueNotifyingHost (1.0f);
+        render (*p, fs, 0.5, 2, [] (int) { return 0.0f; });
+        auto hi = render (*p, fs, 3.0, 2, [] (int i) { return i == 0 ? 1.0f : 0.0f; });
+        double e0 = 0, e1 = 0;   // the first 0.25 s, the last
+        const int quarter = (int) (0.25 * fs);
+        for (int i = 0; i < hi.getNumSamples(); ++i)
+        {
+            const double v = hi.getSample (0, i);
+            if (i < quarter) e0 += v * v;
+            if (i >= hi.getNumSamples() - quarter) e1 += v * v;
+        }
+        check (e0 > 1e-6 && 10 * std::log10 (juce::jmax (e1, 1e-30) / e0) < -40, "IR mode: an impulse gives the IR's tail");
+
+        mix->setValueNotifyingHost (0.5f);
+        auto peak = [&] (float first, float second) {
+            engine->setValueNotifyingHost (first);
+            render (*p, fs, 1.0, 2, chord);
+            auto y = render (*p, fs, 3.0, 2, [&] (int i) {
+                if (i == (int) (1.0 * fs)) engine->setValueNotifyingHost (second);
+                if (i == (int) (2.0 * fs)) engine->setValueNotifyingHost (first);
+                return chord ((int) fs + i);
+            });
+            std::vector<float> l (y.getReadPointer (0), y.getReadPointer (0) + y.getNumSamples());
+            return cushion::analysis::clickPeakDb (l, fs, (size_t) (0.1 * fs));
+        };
+        const double heldLive = peak (live, live), heldIr = peak (ir, ir), switching = peak (live, ir);
+        check (switching <= juce::jmax (juce::jmax (heldLive, heldIr) + 6.0, -75.0),
+               "switching live to IR and back under a chord: " + juce::String (switching, 1) + " dB above 4 kHz (held: "
+               + juce::String (heldLive, 1) + " live, " + juce::String (heldIr, 1) + " IR)");
+        // what each engine costs (reported, not checked: machines differ)
+        for (float which : { live, ir })
+        {
+            engine->setValueNotifyingHost (which);
+            render (*p, fs, 0.5, 2, chord);
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            render (*p, fs, 10.0, 2, chord);
+            const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            std::printf ("     %s: 10 s of stereo in %.0f ms (%.1f%% of one core)\n", which > 0 ? "IR mode" : "live",
+                         ms, ms / 100.0);
+        }
+        engine->setValueNotifyingHost (live);
+    }
+    else
+        check (false, "an Engine parameter");
 
     // mono in, stereo out
     p->releaseResources();

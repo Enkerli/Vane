@@ -218,6 +218,42 @@ static void quietChanges (bool verbose)
     }
 }
 
+// The decay display's points set the knobs: each band's time, asked for, is what the knobs then aim at
+static void bandsSetKnobs()
+{
+    Params p; p.decay = 1.5f;
+    setMidsDecay (p, 2.0f);
+    CHECK (std::fabs (decayTimesOf (p).mid - 2.0f) < 1e-4f, "mids dragged to 2 s: %.3f", decayTimesOf (p).mid);
+    setLowsDecay (p, 1.6f);
+    CHECK (std::fabs (decayTimesOf (p).low - 1.6f) < 1e-3f, "lows dragged to 1.6 s: %.3f", decayTimesOf (p).low);
+    setHighsDecay (p, 1.2f);
+    CHECK (std::fabs (decayTimesOf (p).high - 1.2f) < 1e-3f, "highs dragged to 1.2 s: %.3f", decayTimesOf (p).high);
+    setAirDecay (p, 0.9f);
+    CHECK (std::fabs (decayTimesOf (p).air - 0.9f) < 1e-3f, "air dragged to 0.9 s: %.3f", decayTimesOf (p).air);
+    setLowsDecay (p, 9.0f);   // beyond LOW DECAY's range: as far as it goes
+    CHECK (std::fabs (p.low - 1.5f) < 1e-6f, "lows past the range: LOW DECAY %.2f", p.low);
+}
+
+// The IR mode's pre-delay moves without a click as well (a crossfade between read points)
+static void preDelayQuiet()
+{
+    auto run = [] (int mode) {
+        PreDelay d; d.prepare ((float) kFs, 61.0f);
+        d.set (mode == 1 ? 60.0f : 0.0f); d.snap();
+        const size_t n = (size_t) (3.0 * kFs);
+        std::vector<float> y (n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double t = (double) i / kFs;
+            if (mode == 2 && i % 256 == 0) d.set ((float) (60.0 * std::clamp (t < 1.5 ? t - 0.5 : 2.5 - t, 0.0, 1.0)));
+            y[i] = d.process ((float) (0.25 * std::sin (2 * 3.14159265358979 * 110.0 * t) + 0.2 * std::sin (2 * 3.14159265358979 * 165.0 * t)));
+        }
+        return analysis::clickPeakDb (y, kFs, (size_t) (0.4 * kFs));
+    };
+    const double held = std::max (run (0), run (1)), moving = run (2);
+    CHECK (moving <= std::max (held + 6.0, -75.0), "the IR mode's pre-delay, moving: %.1f dB above 4 kHz (held %.1f)", moving, held);
+}
+
 int main (int argc, char**)
 {
 #if defined(__SSE__) || defined(__x86_64__)
@@ -233,6 +269,8 @@ int main (int argc, char**)
     inTune();
     decorrelated();
     quietChanges (argc > 1);
+    bandsSetKnobs();
+    preDelayQuiet();
     std::printf (fails ? "cushion-tests: %d failures\n" : "cushion-tests: ok\n", fails);
     return fails != 0;
 }
