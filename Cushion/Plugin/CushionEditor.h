@@ -49,27 +49,56 @@ private:
     const Palette* p = &paper;
 };
 
-// the decay time across frequency: what DECAY, LOW DECAY and WARMTH made
+// the decay time across frequency: what DECAY, LOW DECAY, WARMTH and AIR DECAY made. Its four amber points are
+// handles: drag one up or down to set that band's decay time (the knobs follow, and the host records it as
+// their automation); double-click one for its default. In IR mode: the impulse response's decay per octave,
+// measured (T30), and nothing to drag.
 class DecayView final : public juce::Component
 {
 public:
+    enum Band { lows, mids, highs, air, none = -1 };
+    std::function<void (Band)> onGrab, onRelease, onReset;   // a drag's start and end; a double-click
+    std::function<void (Band, float seconds)> onDrag;
+
     void use (const Palette& q) { p = &q; repaint(); }
     void update (const cushion::Reverb& r);
+    void showIr (std::vector<float> hz, std::vector<float> t30, const juce::String& name);
     void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 private:
+    juce::Rectangle<float> plotArea() const;
+    float topSeconds() const;
+    juce::Point<float> markAt (Band) const;
+    Band bandNear (juce::Point<float>) const;
+
     const Palette* p = &paper;
     std::vector<float> t60;           // at log-spaced frequencies, 60 Hz .. 16 kHz
     float tLow = 1, tMid = 1, tHigh = 1, tAir = 1;
+    bool irMode = false;
+    std::vector<float> irHz, irT30;
+    juce::String irName;
+    Band hover = none, dragging = none;
+    float frozenTop = 0;              // the scale, held still while a point is dragged
 };
 
-// the early reflections (left above the line, right below; darker later groups) and the tail's first echo
+// the early reflections (left above the line, right below; darker later groups) and the tail's first echo; in
+// IR mode, the impulse response's first 150 ms
 class ReflectionsView final : public juce::Component
 {
 public:
     void use (const Palette& q) { p = &q; repaint(); }
     void update (const cushion::Reverb& r);
+    void showIr (std::vector<float> left, double sampleRate);
     void paint (juce::Graphics&) override;
 private:
+    bool irMode = false;
+    std::vector<float> ir;
+    double irRate = 48000;
     const Palette* p = &paper;
     struct Tap { float ms, gain; int group; };
     std::vector<Tap> left, right;
@@ -108,6 +137,9 @@ private:
     void showHint (juce::Component* over);
     void darkModeSettingChanged() override;
     void applyTheme();
+    void refreshDisplays();
+    void dragBand (cushionui::DecayView::Band, float seconds);
+    juce::RangedAudioParameter* bandParam (cushionui::DecayView::Band) const;
 
     CushionProcessor& proc;
     cushionui::Look look;
@@ -119,6 +151,10 @@ private:
     juce::Label hint;
     juce::String idleHint;
     juce::TextButton lookButton;
+    juce::ComboBox engineBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> engineAttachment;
+    int shownEngine = -2;             // the engine the displays show (-1 live, else the IR; -2 not yet)
+    bool shownIrReady = false;
     cushionui::Theme theme = cushionui::Theme::system;
 
     cushion::Reverb preview;          // the displays' copy of the room (message thread only)

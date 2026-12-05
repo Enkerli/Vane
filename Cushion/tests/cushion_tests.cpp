@@ -5,6 +5,7 @@
 #include "CushionReverb.h"
 
 #include <cstdio>
+#include <string>
 #include <vector>
 #if defined(__SSE__) || defined(__x86_64__)
 #include <xmmintrin.h>
@@ -152,7 +153,108 @@ static void decorrelated()
     CHECK (worst < 0.15, "the tail's left and right at full width: correlation up to %.2f", worst);
 }
 
-int main()
+// Moving a knob while a sound plays makes no noise of its own: a low chord (110 and 165 Hz: nothing above
+// 4 kHz but what the reverb adds) through the wet only, each knob swept from one end to the other and back as
+// a host's automation moves it (a new value every 256-sample block), against the same chord with the knob held
+// at either end. A click or a zipper is broadband: it shows above 4 kHz (analysis::clickPeakDb).
+struct Sweep { const char* name; float a, b; void (*set) (Params&, float); };
+
+static std::vector<float> runSweep (const Sweep& k, int mode, float mixAt = 1.0f)   // mode 0: held at a; 1: at b; 2: moving
+{
+    Reverb r; r.prepare (kFs);
+    Params p; p.mix = mixAt;
+    k.set (p, mode == 1 ? k.b : k.a);
+    r.setParams (p); r.reset();
+    const size_t n = (size_t) (3.0 * kFs), block = 256;
+    std::vector<float> in (n), L (n), R (n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const double t = (double) i / kFs;
+        in[i] = (float) (0.25 * std::sin (2 * 3.14159265358979 * 110.0 * t) + 0.2 * std::sin (2 * 3.14159265358979 * 165.0 * t));
+    }
+    for (size_t s = 0; s < n; s += block)
+    {
+        if (mode == 2)
+        {
+            const double t = (double) s / kFs;   // 0.5 s at a, 1 s to b, 0.5 s at b, 1 s back to a
+            const double u = t < 0.5 ? 0.0 : t < 1.5 ? (t - 0.5) : t < 2.0 ? 1.0 : 1.0 - (t - 2.0);
+            k.set (p, k.a + (float) std::clamp (u, 0.0, 1.0) * (k.b - k.a));
+            r.setParams (p);
+        }
+        r.process (in.data() + s, in.data() + s, L.data() + s, R.data() + s, (int) std::min (block, n - s));
+    }
+    return L;
+}
+
+static const Sweep kSweeps[] = {
+    { "mix", 0.05f, 0.9f, [] (Params& p, float v) { p.mix = v; } },
+    { "size", 0.0f, 1.0f, [] (Params& p, float v) { p.size = v; } },
+    { "decay", 0.3f, 4.0f, [] (Params& p, float v) { p.decay = v; } },
+    { "low", 0.5f, 1.5f, [] (Params& p, float v) { p.low = v; } },
+    { "warmth", 0.0f, 1.0f, [] (Params& p, float v) { p.warmth = v; } },
+    { "air", 0.5f, 1.5f, [] (Params& p, float v) { p.air = v; } },
+    { "early", 0.0f, 1.0f, [] (Params& p, float v) { p.early = v; } },
+    { "diffusion", 0.0f, 1.0f, [] (Params& p, float v) { p.diffusion = v; } },
+    { "predelay", 0.0f, 60.0f, [] (Params& p, float v) { p.predelay = v; } },
+    { "motion", 0.0f, 1.0f, [] (Params& p, float v) { p.motion = v; } },
+    { "width", 0.0f, 1.0f, [] (Params& p, float v) { p.width = v; } },
+    { "tone", 0.0f, 1.0f, [] (Params& p, float v) { p.tone = v; } },
+    { "room", 1.0f, 5.0f, [] (Params& p, float v) { p.seed = (uint32_t) std::lround (v); } },
+};
+
+static void quietChanges (bool verbose)
+{
+    const size_t from = (size_t) (0.4 * kFs);
+    for (const auto& k : kSweeps)
+    {
+        const float mixAt = std::string (k.name) == "mix" ? 0.5f : 1.0f;
+        const double held = std::max (analysis::clickPeakDb (runSweep (k, 0, mixAt), kFs, from),
+                                      analysis::clickPeakDb (runSweep (k, 1, mixAt), kFs, from));
+        const double moving = analysis::clickPeakDb (runSweep (k, 2, mixAt), kFs, from);
+        // what counts: a burst 6 dB over the held runs' loudest, unless it stays 75 dB under the sound
+        const double limit = std::max (held + 6.0, -75.0);
+        if (verbose) std::printf ("  %-10s held %7.1f dB, moving %7.1f dB\n", k.name, held, moving);
+        CHECK (moving <= limit, "%s: moving it peaks at %.1f dB above 4 kHz (held: %.1f dB)", k.name, moving, held);
+    }
+}
+
+// The decay display's points set the knobs: each band's time, asked for, is what the knobs then aim at
+static void bandsSetKnobs()
+{
+    Params p; p.decay = 1.5f;
+    setMidsDecay (p, 2.0f);
+    CHECK (std::fabs (decayTimesOf (p).mid - 2.0f) < 1e-4f, "mids dragged to 2 s: %.3f", decayTimesOf (p).mid);
+    setLowsDecay (p, 1.6f);
+    CHECK (std::fabs (decayTimesOf (p).low - 1.6f) < 1e-3f, "lows dragged to 1.6 s: %.3f", decayTimesOf (p).low);
+    setHighsDecay (p, 1.2f);
+    CHECK (std::fabs (decayTimesOf (p).high - 1.2f) < 1e-3f, "highs dragged to 1.2 s: %.3f", decayTimesOf (p).high);
+    setAirDecay (p, 0.9f);
+    CHECK (std::fabs (decayTimesOf (p).air - 0.9f) < 1e-3f, "air dragged to 0.9 s: %.3f", decayTimesOf (p).air);
+    setLowsDecay (p, 9.0f);   // beyond LOW DECAY's range: as far as it goes
+    CHECK (std::fabs (p.low - 1.5f) < 1e-6f, "lows past the range: LOW DECAY %.2f", p.low);
+}
+
+// The IR mode's pre-delay moves without a click as well (a crossfade between read points)
+static void preDelayQuiet()
+{
+    auto run = [] (int mode) {
+        PreDelay d; d.prepare ((float) kFs, 61.0f);
+        d.set (mode == 1 ? 60.0f : 0.0f); d.snap();
+        const size_t n = (size_t) (3.0 * kFs);
+        std::vector<float> y (n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double t = (double) i / kFs;
+            if (mode == 2 && i % 256 == 0) d.set ((float) (60.0 * std::clamp (t < 1.5 ? t - 0.5 : 2.5 - t, 0.0, 1.0)));
+            y[i] = d.process ((float) (0.25 * std::sin (2 * 3.14159265358979 * 110.0 * t) + 0.2 * std::sin (2 * 3.14159265358979 * 165.0 * t)));
+        }
+        return analysis::clickPeakDb (y, kFs, (size_t) (0.4 * kFs));
+    };
+    const double held = std::max (run (0), run (1)), moving = run (2);
+    CHECK (moving <= std::max (held + 6.0, -75.0), "the IR mode's pre-delay, moving: %.1f dB above 4 kHz (held %.1f)", moving, held);
+}
+
+int main (int argc, char**)
 {
 #if defined(__SSE__) || defined(__x86_64__)
     _mm_setcsr (_mm_getcsr() | 0x8040);
@@ -166,6 +268,9 @@ int main()
     notRinging();
     inTune();
     decorrelated();
+    quietChanges (argc > 1);
+    bandsSetKnobs();
+    preDelayQuiet();
     std::printf (fails ? "cushion-tests: %d failures\n" : "cushion-tests: ok\n", fails);
     return fails != 0;
 }

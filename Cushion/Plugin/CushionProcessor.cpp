@@ -3,6 +3,8 @@
 
 namespace
 {
+bool sameRate (double a, double b) { return std::abs (a - b) < 0.5; }   // (sample rates: whole numbers of Hz)
+
 using Range = juce::NormalisableRange<float>;
 
 // a 0..1 knob shown as a percentage
@@ -43,6 +45,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout CushionProcessor::layout()
     l.add (ranged ("decay", "Decay", skewed (0.2f, 4.0f, 1.1f), d.decay, "s", 2));
     l.add (ranged ("low", "Low Decay", Range (0.5f, 1.5f, 0.01f), d.low, "x", 2));
     l.add (percent ("warmth", "Warmth", d.warmth));
+    l.add (ranged ("air", "Air Decay", Range (0.5f, 1.5f, 0.01f), d.air, "x", 2));
     l.add (percent ("early", "Early", d.early));
     l.add (percent ("diffusion", "Diffusion", d.diffusion));
     l.add (ranged ("predelay", "Pre-delay", skewed (0.0f, 60.0f, 12.0f), d.predelay, "ms", 1));
@@ -50,6 +53,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout CushionProcessor::layout()
     l.add (percent ("width", "Width", d.width));
     l.add (ranged ("tone", "Tone", Range (-1.0f, 1.0f, 0.01f), d.tone * 2.0f - 1.0f, "", 2));   // -1 dark, +1 bright
     l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "seed", 1 }, "Room", 1, 64, (int) d.seed));
+    juce::StringArray engines { "Cushion (live)" };
+    for (int k = 0; k < cushion::refs::kKinds; ++k) engines.add (juce::String ("IR: ") + cushion::refs::displayName (k));
+    l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "engine", 1 }, "Engine", engines, 0));
     return l;
 }
 
@@ -57,6 +63,7 @@ CushionProcessor::CushionProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      juce::Thread ("Cushion IR renderer"),
       state (*this, nullptr, "Cushion", layout())
 {
     pMix = state.getRawParameterValue ("mix");
@@ -71,6 +78,89 @@ CushionProcessor::CushionProcessor()
     pWidth = state.getRawParameterValue ("width");
     pTone = state.getRawParameterValue ("tone");
     pSeed = state.getRawParameterValue ("seed");
+    pAir = state.getRawParameterValue ("air");
+    pEngine = state.getRawParameterValue ("engine");
+
+    // until an IR is asked for, the convolution holds silence (its own default is a single impulse: the dry sound)
+    juce::AudioBuffer<float> none (2, 64);
+    none.clear();
+    conv.loadImpulseResponse (std::move (none), 48000.0, juce::dsp::Convolution::Stereo::yes,
+                              juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+    startThread (juce::Thread::Priority::low);
+}
+
+CushionProcessor::~CushionProcessor()
+{
+    stopThread (2000);
+}
+
+int CushionProcessor::engineIr() const
+{
+    return juce::jlimit (0, (int) cushion::refs::kKinds, juce::roundToInt (pEngine->load())) - 1;
+}
+
+// The IR renderer: renders what the audio thread asked for (at the session's rate), keeps it, and hands it to the
+// convolution (whose loading is wait-free for the audio thread)
+void CushionProcessor::run()
+{
+    int done = -1;
+    double doneRate = 0;
+    while (! threadShouldExit())
+    {
+        wait (20);
+        const int k = requestedIr.load();
+        const double rate = renderRate.load();
+        if (k < 0 || rate <= 0 || (k == done && sameRate (rate, doneRate))) continue;
+
+        std::vector<float> L, R;
+        {
+            const juce::ScopedLock sl (cacheLock);
+            if (sameRate (cache[k].rate, rate)) { L = cache[k].L; R = cache[k].R; }
+        }
+        if (L.empty())
+        {
+            const auto n = (size_t) irLength (rate, k);
+            const auto stop = [this] { return threadShouldExit(); };
+            if (! cushion::refs::render (k, rate, n, L, R, cushion::refs::forIrMode(), stop)) break;
+            // each at the energy of Cushion's own (the reference: a switch compares rooms, not levels)
+            auto energy = [] (const std::vector<float>& a, const std::vector<float>& b) {
+                double e = 0;
+                for (size_t i = 0; i < a.size(); ++i) e += (double) a[i] * a[i] + (double) b[i] * b[i];
+                return e;
+            };
+            if (! sameRate (refEnergyRate, rate))
+            {
+                std::vector<float> rl, rr;
+                if (! cushion::refs::render (cushion::refs::cushionNow, rate, n, rl, rr, cushion::refs::forIrMode(), stop)) break;
+                refEnergy = energy (rl, rr);
+                refEnergyRate = rate;
+            }
+            const double e = energy (L, R);
+            const float g = e > 0 ? (float) std::sqrt (refEnergy / e) : 1.0f;
+            for (size_t i = 0; i < L.size(); ++i) { L[i] *= g; R[i] *= g; }
+            const juce::ScopedLock sl (cacheLock);
+            cache[k] = { L, R, rate };
+        }
+        if (threadShouldExit()) break;
+        juce::AudioBuffer<float> b (2, (int) L.size());
+        std::copy (L.begin(), L.end(), b.getWritePointer (0));
+        std::copy (R.begin(), R.end(), b.getWritePointer (1));
+        expectedSize.store (b.getNumSamples());
+        conv.loadImpulseResponse (std::move (b), rate, juce::dsp::Convolution::Stereo::yes,
+                                  juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+        loadedIr.store (k);
+        done = k; doneRate = rate;
+    }
+}
+
+bool CushionProcessor::irForDisplay (int kind, std::vector<float>& left, double& sampleRate)
+{
+    if (kind < 0 || kind >= cushion::refs::kKinds) return false;
+    const juce::ScopedLock sl (cacheLock);
+    if (cache[kind].rate <= 0) return false;
+    left = cache[kind].L;
+    sampleRate = cache[kind].rate;
+    return true;
 }
 
 bool CushionProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -96,6 +186,7 @@ cushion::Params CushionProcessor::readParams() const
     p.width = pWidth->load();
     p.tone = 0.5f + 0.5f * pTone->load();
     p.seed = (uint32_t) juce::roundToInt (pSeed->load());
+    p.air = pAir->load();
     return p;
 }
 
@@ -105,11 +196,31 @@ void CushionProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     reverb.setParams (last);
     reverb.prepare (sampleRate);   // (allocates; builds the room)
     first = false;
-    scratch.setSize (1, juce::jmax (1, samplesPerBlock));
+    maxBlock = juce::jmax (1, samplesPerBlock);
+    scratch.setSize (1, maxBlock);
+    liveWet.setSize (2, maxBlock);
+    irWet.setSize (2, maxBlock);
+    liveIn.setSize (2, maxBlock);
+    irPre.prepare ((float) sampleRate, 61.0f);
+    irPre.set (last.predelay); irPre.snap();
+    irColour.prepare ((float) sampleRate);
+    irColour.set (last.width, last.tone); irColour.snap();
+    conv.prepare ({ sampleRate, (juce::uint32) maxBlock, 2 });
+    conv.reset();
+    fadeStep = 1.0f / (0.06f * (float) sampleRate);
+    mixNow = last.mix;
+    const int ir = engineIr();
+    liveGain = 1;                       // (an IR not yet rendered at this rate: the crossfade waits for it)
+    irGain = 0;
+    playingIr = ir;
+    if (ir >= 0) requestedIr.store (ir);
+    if (! sameRate (renderRate.load(), sampleRate)) loadedIr.store (-1);
+    renderRate.store (sampleRate);
 }
 
 double CushionProcessor::getTailLengthSeconds() const
 {
+    if (engineIr() >= 0) return 3.6;   // (the impulse responses' length, after the pre-delay)
     return 1.6 * (double) pDecay->load() + 0.25;   // to -60 dB at the slowest band (LOW up to 1.5x), plus the reflections
 }
 
@@ -122,20 +233,101 @@ void CushionProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     const auto p = readParams();
     if (first || cushion::Reverb::differs (p, last)) { reverb.setParams (p); last = p; first = false; }
+    irPre.set (p.predelay);
+    irColour.set (p.width, p.tone);
+    const int ir = engineIr();
+    if (ir >= 0) requestedIr.store (ir);
 
     float* L = buffer.getWritePointer (0);
-    if (outs >= 2)
+    for (int s = 0; s < n; s += maxBlock)
     {
-        float* R = buffer.getWritePointer (1);
-        const float* inR = ins >= 2 ? R : L;     // mono in, stereo out: both sides hear the one input
-        reverb.process (L, inR, L, R, n);
+        const int k = juce::jmin (maxBlock, n - s);
+        if (outs >= 2)
+        {
+            float* R = buffer.getWritePointer (1) + s;
+            processChunk (L + s, R, ins >= 2 ? R : L + s, k);   // mono in, stereo out: both sides hear the one input
+        }
+        else
+        {
+            // mono out: the left side, which carries the whole tail (the two sides differ only in sign patterns)
+            processChunk (L + s, scratch.getWritePointer (0), L + s, k);
+        }
     }
-    else
+}
+
+// one chunk (at most the prepared block size): the live reverb's wet, the IR's, crossfaded, against the dry
+void CushionProcessor::processChunk (float* L, float* R, const float* inR, int n)
+{
+    const float mixTarget = last.mix;
+    if (mixTarget <= 0.0005f && mixNow <= 0.0005f)
     {
-        if (scratch.getNumSamples() < n) return; // (a host broke its promise on block size: pass through)
-        reverb.process (L, nullptr, L, scratch.getWritePointer (0), n);
-        // mono out: the left side, which carries the whole tail (the two sides differ only in sign patterns)
+        // MIX 0: the input untouched, nothing computed
+        if (R != inR) std::copy (inR, inR + n, R);
+        return;
     }
+
+    // which engine: the IR as soon as it is installed (until then, whatever played goes on); back to live at once
+    const int want = engineIr();
+    const bool installed = want >= 0 && loadedIr.load() == want && conv.getCurrentIRSize() == expectedSize.load();
+    const bool toIr = want >= 0 && (installed || irGain > 0.0f);
+    const bool runIr = want >= 0 || irGain > 0.0f;
+    const bool runLive = want < 0 || liveGain > 0.0f || ! toIr;
+    // an engine that starts begins from silence (no stale history) and hears its input fade in
+    if (runIr && playingIr < 0) { conv.reset(); irPre.clear(); irColour.clear(); irFeed = 0; }
+    if (runLive && liveGain <= 0.0f && ! (want >= 0 && toIr)) { reverb.reset(); liveFeed = 0; }
+    playingIr = runIr ? juce::jmax (0, want) : -1;
+    const float feedStep = fadeStep * 2.0f;                                           // (30 ms)
+
+    float* wl = liveWet.getWritePointer (0);
+    float* wr = liveWet.getWritePointer (1);
+    if (runLive)
+    {
+        if (liveFeed < 1.0f)
+        {
+            float* a = liveIn.getWritePointer (0);
+            float* b = liveIn.getWritePointer (1);
+            for (int i = 0; i < n; ++i)
+            {
+                liveFeed = juce::jmin (1.0f, liveFeed + feedStep);
+                const float g = cushion::detail::rise (liveFeed);
+                a[i] = g * L[i]; b[i] = g * inR[i];
+            }
+            reverb.processWet (a, b, wl, wr, n);
+        }
+        else
+            reverb.processWet (L, inR, wl, wr, n);
+    }
+    float* il = irWet.getWritePointer (0);
+    float* irr = irWet.getWritePointer (1);
+    if (runIr)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            irFeed = juce::jmin (1.0f, irFeed + feedStep);
+            il[i] = irr[i] = irPre.process (0.5f * (L[i] + inR[i]) * cushion::detail::rise (irFeed));
+        }
+        juce::dsp::AudioBlock<float> block (irWet.getArrayOfWritePointers(), 2, (size_t) n);
+        conv.process (juce::dsp::ProcessContextReplacing<float> (block));
+        for (int i = 0; i < n; ++i) irColour.process (il[i], irr[i]);
+    }
+
+    // the crossfade position: 0 live, 1 IR (equal power: two different sounds)
+    float x = irGain;
+    for (int i = 0; i < n; ++i)
+    {
+        x = toIr ? juce::jmin (1.0f, x + fadeStep) : juce::jmax (0.0f, x - fadeStep);
+        const float gl = runLive ? std::cos (x * juce::MathConstants<float>::halfPi) : 0.0f;
+        const float gi = runIr ? std::sin (x * juce::MathConstants<float>::halfPi) : 0.0f;
+        const float wetL = gl * (runLive ? wl[i] : 0.0f) + gi * (runIr ? il[i] : 0.0f);
+        const float wetR = gl * (runLive ? wr[i] : 0.0f) + gi * (runIr ? irr[i] : 0.0f);
+        mixNow += 0.0015f * (mixTarget - mixNow);
+        const float dry = std::sqrt (1.0f - mixNow), wet = std::sqrt (mixNow);
+        const float xL = L[i], xR = inR[i];
+        L[i] = dry * xL + wet * wetL;
+        R[i] = dry * xR + wet * wetR;
+    }
+    irGain = x;
+    liveGain = 1.0f - x;
 }
 
 juce::AudioProcessorEditor* CushionProcessor::createEditor()

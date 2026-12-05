@@ -49,7 +49,7 @@ out = √(1 − MIX) × dry + √MIX × wet
 | lows (below ~180 Hz) | DECAY × LOW | 0.99 s |
 | mids (500 Hz–1 kHz) | DECAY | 1.10 s |
 | highs (~3 kHz) | DECAY × (1 − 0.65 × WARMTH) | 0.67 s |
-| air (~10 kHz) | highs × (1 − 0.6 × WARMTH) | 0.43 s |
+| air (~10 kHz) | highs × (1 − 0.6 × WARMTH) × AIR DECAY | 0.43 s |
 
 Why LOW defaults under 1: the wood panels absorb some bass (LITERATURE.md, section 3), and in a small room, extra
 bass decay reads as boom rather than warmth.
@@ -194,6 +194,64 @@ The same measures, the default IR (`cushion-measure`; `--wav DIR` writes each on
 | Schroeder 1962 | 1.10 / 1.07 | 1.14 | never | 20.7 / 20.7 | 1.00 (mono) | 0.0001% |
 | Noise (the control) | 1.10 | 1.17 | 0 / 0 ms | 0.0 / 0.0 | 0.00 | — |
 
+## Moving a knob
+
+Alex's first tests: changing a parameter made unexpected noises (Mix was fine). In 0.3.0, Size, Pre-delay and Room
+rebuilt the room at once: the reflections' times and the pre-delay jumped, the rotations restarted, and (a bug) the
+lines' current lengths were reshuffled under them. Decay, Warmth, Tone and the rest swapped their filter
+coefficients in one step. What 0.4.0 does instead:
+
+| Knob | How it moves |
+| --- | --- |
+| Mix, Width, Tone, Early, Diffusion, Warmth (on the reflections) | gains glide (15 ms). Tone is now fixed filters (a one-pole lowpass at 250 Hz, a highpass at 2.5 kHz) whose shares glide, instead of shelves whose coefficients change |
+| Decay, Low Decay, Warmth, Air Decay (the tail) | the four decay times glide (60 ms, on a log scale); every line's three shelves and gain are recomputed every 16 samples and ramp to the new values sample by sample |
+| Motion | its depth glides (100 ms); the rotations keep turning from where they were |
+| Size | the lines' lengths glide (100 ms), their losses following; the reflections crossfade (40 ms) to the new pattern, the new set running unheard for 8 ms first so its allpasses are full |
+| Pre-delay | the reflections and the tail's input crossfade (40 ms) between the old time and the new |
+| Room | a second network, empty, takes the input over (20 ms) while the old one rings out (faded over half the decay time, 0.3 to 1.5 s), then is cleared a few lines a block; the reflections crossfade |
+
+A change that arrives while a crossfade runs waits for it, then goes straight to the latest value. The default room
+is the same as 0.3.0's (the impulse responses differ by -83 dB, from where the rotations start), the measures are
+unchanged, and the cost is the same, except during a Room change (two networks for up to 1.5 s).
+
+**How it is measured** (`quietChanges` in `tests/cushion_tests.cpp`). A low chord (110 and 165 Hz) through the wet
+only; each knob swept across its range and back over 2 s, a new value every 256 samples as a host's automation
+gives them; against the same chord with the knob held at either end. A click or a zipper is broadband, and the chord
+has almost nothing above 4 kHz, so the measure is the loudest 1 ms of the output above 4 kHz (24 dB an octave)
+against the output's mean, in dB (`analysis::clickPeakDb`). It must stay within 6 dB of the held runs', or 75 dB
+under the sound.
+
+| Knob | 0.3.0, moving | 0.4.0, moving | held |
+| --- | --- | --- | --- |
+| Size | **-10.7** | -81.8 | -80.6 |
+| Pre-delay | **-11.5** | -89.4 | -94.6 |
+| Room | **-15.3** | -82.9 | -93.2 |
+| Decay | -44.0 | -91.9 | -80.3 |
+| Tone | -54.9 | -92.6 | -89.6 |
+| Width | -57.6 | -95.2 | -91.2 |
+| Warmth | -58.8 | -86.4 | -86.3 |
+| Early | -66.0 | -95.4 | -93.4 |
+| Diffusion | -68.7 | -95.4 | -95.0 |
+| Motion | -76.8 | -89.8 | -89.4 |
+| Low Decay | -87.9 | -95.6 | -94.6 |
+| Mix | -100.8 | -100.8 | -97.9 |
+
+Room, moving, stays 10 dB over its held runs: the held runs are rooms 1 and 5, and rooms 2 to 4 have a little more
+above 4 kHz of their own; it is 83 dB under the sound. The host check (`cushion-hostcheck`) measures the Engine
+switch the same way, in the built plugin: live to an IR and back under the chord (an engine that starts begins from
+silence and hears its input fade in over 30 ms, so its onset is not a click).
+
+## The impulse responses in the plugin
+
+The plugin's Engine menu plays the references cushion-measure compares (`Source/References.h`, the same code
+cushion-measure uses: the files `--wav` writes are byte for byte what it rendered before). They are rendered when
+first asked for, on a background thread, at the session's sample rate, 3.5 s long, then handed to JUCE's
+convolution (non-uniform, a 512-sample head, zero latency; its loading is wait-free for the audio thread, and it
+crossfades from one IR to the next). Cushion's variants are rendered with no pre-delay, full width and a flat tone,
+and the plugin applies Pre-delay (a crossfading delay), Width and Tone (the same `cushion::Colour` as the live wet)
+to every IR, so those knobs mean the same in both engines. Each IR is scaled to the energy of Cushion's own. The
+convolution costs about 3% of a core on an M-series Mac (the live reverb about 8%).
+
 ## The panel
 
 ![Cushion's panel at its defaults](media/panel.png)
@@ -205,7 +263,7 @@ room the knobs made.
 **The groups.**
 - **ROOM** (Size, Room, Pre-delay) changes where the sound is: how far apart the surfaces are, which room of the
   same kind, and how long before anything comes back.
-- **DECAY** (Decay, Low Decay, Warmth) changes how long it lingers, per band.
+- **DECAY** (Decay, Low Decay, Warmth, Air Decay) changes how long it lingers, per band.
 - **REFLECTIONS** (Early, Diffusion) changes the first 90 ms.
 - **SPACE** (Motion, Width, Tone) changes how the tail moves and spreads, and its colour.
 - **Mix** has a well of its own: it is the knob most often reached for.
@@ -215,7 +273,13 @@ from the lines' actual attenuation filters, averaged over the 64 lines, so it sh
 was asked for. The amber dots are what the knobs aim at:
 - LOWS at 90 Hz (Decay × Low Decay);
 - MIDS at 707 Hz (Decay);
-- HIGHS at 3 kHz and AIR at 10 kHz (Warmth).
+- HIGHS at 3 kHz (Warmth) and AIR at 10 kHz (Warmth, then Air Decay).
+
+The dots are handles: dragging one sets the knob its band answers to (LOWS: Low Decay, MIDS: Decay, HIGHS: Warmth,
+AIR: Air Decay), as a gesture the host records as automation; double-clicking one returns that knob to its default.
+The scale holds still while a dot is dragged. Dragging MIDS moves the others with it, since they are shares of
+Decay. Four bands, because the network has three shelves: more would cost more filters a line. In IR mode the
+display shows the IR's measured decay per octave instead, with nothing to drag.
 
 Where the line passes near the dots, the room does what the knobs say. The shelves are first order, so the line
 bends between the dots instead of stepping. That smooth bend is the material's slow roll-off the brief asks for.
@@ -295,7 +359,8 @@ validation of the proxy.
 | --- | --- |
 | `Source/CushionReverb.h` | the reverb (no JUCE; header only; real-time safe) |
 | `Source/Analysis.h` | the measures (tools and tests only) |
+| `Source/References.h` | the reference impulse responses (cushion-measure and the plugin's Engine menu) |
 | `cli/cushion_measure.cpp` | the candidates measured, the sweeps, the IRs (`--wav DIR`, `--sweep`) |
-| `tests/cushion_tests.cpp` | the checks: bypass, stability, determinism, decay on target, one slope, dense soon, no ringing, in tune, width |
+| `tests/cushion_tests.cpp` | the checks: bypass, stability, determinism, decay on target, one slope, dense soon, no ringing, in tune, width, quiet knob changes, the decay display's mapping |
 | `Plugin/` | the JUCE audio effect, its panel (`CushionEditor`), the host check, the snapshot tool |
 | `docs/media/` | the panel's snapshots |

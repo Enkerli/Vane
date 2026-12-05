@@ -1,4 +1,5 @@
 #include "CushionEditor.h"
+#include "Analysis.h"
 
 using namespace cushionui;
 
@@ -67,6 +68,14 @@ void Look::use (const Palette& q)
     setColour (juce::Slider::trackColourId, p->accent);
     setColour (juce::ComboBox::outlineColourId, p->borderStrong);    // (a TextButton's outline, in LookAndFeel_V4)
     setColour (juce::TextButton::textColourOnId, p->fg);
+    setColour (juce::ComboBox::backgroundColourId, p->sunken);
+    setColour (juce::ComboBox::textColourId, p->fg);
+    setColour (juce::ComboBox::arrowColourId, p->fg2);
+    setColour (juce::ComboBox::focusedOutlineColourId, p->accent);
+    setColour (juce::PopupMenu::backgroundColourId, p->raised);
+    setColour (juce::PopupMenu::textColourId, p->fg);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, p->accent.withAlpha (0.2f));
+    setColour (juce::PopupMenu::highlightedTextColourId, p->fg);
 }
 
 void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end,
@@ -118,6 +127,7 @@ juce::Label* Look::createSliderTextBox (juce::Slider& s)
 
 void DecayView::update (const cushion::Reverb& r)
 {
+    irMode = false;
     t60.resize (160);
     for (size_t i = 0; i < t60.size(); ++i)
     {
@@ -128,29 +138,141 @@ void DecayView::update (const cushion::Reverb& r)
     repaint();
 }
 
+void DecayView::showIr (std::vector<float> hz, std::vector<float> t30, const juce::String& name)
+{
+    irMode = true;
+    irHz = std::move (hz); irT30 = std::move (t30); irName = name;
+    hover = dragging = none;
+    setMouseCursor (juce::MouseCursor::NormalCursor);
+    repaint();
+}
+
+juce::Rectangle<float> DecayView::plotArea() const
+{
+    auto area = getLocalBounds();
+    area.removeFromTop (20);
+    return area.reduced (12).withTrimmedLeft (34).withTrimmedBottom (18).toFloat();
+}
+
+float DecayView::topSeconds() const
+{
+    if (dragging != none && frozenTop > 0) return frozenTop;
+    float top = 0.5f;
+    if (irMode) for (float t : irT30) top = juce::jmax (top, t);
+    else for (float t : t60) top = juce::jmax (top, t);
+    if (! irMode) top = std::max ({ top, tLow, tMid, tHigh, tAir });
+    return std::ceil (top * 1.2f * 2.0f) / 2.0f;                       // (to the next half second)
+}
+
+namespace
+{
+constexpr float kBandHz[4] = { 90.0f, 707.0f, 3000.0f, 10000.0f };
+const char* const kBandName[4] = { "LOWS", "MIDS", "HIGHS", "AIR" };
+}
+
+juce::Point<float> DecayView::markAt (Band b) const
+{
+    const auto plot = plotArea();
+    const float t[4] = { tLow, tMid, tHigh, tAir };
+    const float x = plot.getX() + plot.getWidth() * std::log (kBandHz[b] / kLoHz) / std::log (kHiHz / kLoHz);
+    const float y = plot.getBottom() - plot.getHeight() * juce::jlimit (0.0f, 1.0f, t[b] / topSeconds());
+    return { x, y };
+}
+
+DecayView::Band DecayView::bandNear (juce::Point<float> pt) const
+{
+    if (irMode || t60.empty()) return none;
+    Band best = none;
+    float bestD = 14.0f;                                                 // (a finger's width, about)
+    for (int b = 0; b < 4; ++b)
+    {
+        const float d = markAt ((Band) b).getDistanceFrom (pt);
+        if (d < bestD) { bestD = d; best = (Band) b; }
+    }
+    return best;
+}
+
+void DecayView::mouseMove (const juce::MouseEvent& e)
+{
+    const auto b = bandNear (e.position);
+    if (b != hover) { hover = b; repaint(); }
+    setMouseCursor (b != none ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+}
+
+void DecayView::mouseExit (const juce::MouseEvent&)
+{
+    if (hover != none && dragging == none) { hover = none; repaint(); }
+}
+
+void DecayView::mouseDown (const juce::MouseEvent& e)
+{
+    dragging = bandNear (e.position);
+    if (dragging == none) return;
+    frozenTop = topSeconds();
+    frozenTop = juce::jmax (frozenTop, 2.0f);                           // (room to drag upwards)
+    if (onGrab) onGrab (dragging);
+    mouseDrag (e);
+}
+
+void DecayView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragging == none) return;
+    const auto plot = plotArea();
+    const float seconds = frozenTop * juce::jlimit (0.0f, 1.0f, (plot.getBottom() - e.position.y) / plot.getHeight());
+    if (onDrag) onDrag (dragging, juce::jmax (0.05f, seconds));
+}
+
+void DecayView::mouseUp (const juce::MouseEvent&)
+{
+    if (dragging == none) return;
+    if (onRelease) onRelease (dragging);
+    dragging = none;
+    frozenTop = 0;
+    repaint();
+}
+
+void DecayView::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const auto b = bandNear (e.position);
+    if (b != none && onReset) onReset (b);
+}
+
 void DecayView::paint (juce::Graphics& g)
 {
     auto area = getLocalBounds();
     auto head = area.removeFromTop (20);
-    caption (g, *p, head, "DECAY ACROSS FREQUENCY");
-    // the legend: the line is what the room does, the dots where the knobs aim
+    caption (g, *p, head, irMode ? "DECAY, THE IR" : "DECAY ACROSS FREQUENCY");
+    // the legend: the line is what the room does, the dots where the knobs aim (and what to drag)
     g.setFont (font (11.0f));
     auto legend = head.removeFromRight (190).toFloat();
     g.setColour (p->accent);
     g.fillRect (legend.getX(), legend.getCentreY() - 1, 14.0f, 2.0f);
     g.setColour (p->muted);
-    g.drawText ("the room", legend.withTrimmedLeft (18).withWidth (60), juce::Justification::centredLeft);
-    g.setColour (p->warm);
-    g.fillEllipse (legend.getX() + 82, legend.getCentreY() - 3.5f, 7, 7);
-    g.setColour (p->muted);
-    g.drawText ("the knobs' aims", legend.withTrimmedLeft (94), juce::Justification::centredLeft);
+    if (irMode)
+    {
+        g.drawText ("T30 measured per octave", legend.withTrimmedLeft (18), juce::Justification::centredLeft);
+    }
+    else
+    {
+        g.drawText ("the room", legend.withTrimmedLeft (18).withWidth (60), juce::Justification::centredLeft);
+        g.setColour (p->warm);
+        g.fillEllipse (legend.getX() + 82, legend.getCentreY() - 3.5f, 7, 7);
+        g.setColour (p->muted);
+        g.drawText ("drag to set", legend.withTrimmedLeft (94), juce::Justification::centredLeft);
+    }
     panel (g, *p, area.toFloat(), p->raised);
-    auto plot = area.reduced (12).withTrimmedLeft (34).withTrimmedBottom (18).toFloat();
-    if (t60.empty()) return;
+    const auto plot = plotArea();
+    if (irMode ? irT30.empty() : t60.empty())
+    {
+        if (irMode)
+        {
+            g.setColour (p->muted);
+            g.drawText ("rendering the impulse response...", plot, juce::Justification::centred);
+        }
+        return;
+    }
 
-    float top = 0.5f;
-    for (float t : t60) top = juce::jmax (top, t);
-    top = std::ceil (top * 1.2f * 2.0f) / 2.0f;                         // (to the next half second)
+    const float top = topSeconds();
     auto xOf = [&] (float hz) { return plot.getX() + plot.getWidth() * std::log (hz / kLoHz) / std::log (kHiHz / kLoHz); };
     auto yOf = [&] (float s) { return plot.getBottom() - plot.getHeight() * juce::jlimit (0.0f, 1.0f, s / top); };
 
@@ -174,16 +296,18 @@ void DecayView::paint (juce::Graphics& g)
                     juce::Rectangle<float> (xOf (hz) - 30, plot.getBottom() + 3, 60, 14), juce::Justification::centred);
     }
 
-    // the curve: what the lines actually lose, per pass, at each frequency
+    // the curve: what the lines actually lose, per pass, at each frequency (or the IR's octaves, joined)
     juce::Path curve, fill;
-    for (size_t i = 0; i < t60.size(); ++i)
+    const size_t count = irMode ? irT30.size() : t60.size();
+    for (size_t i = 0; i < count; ++i)
     {
-        const float x = plot.getX() + plot.getWidth() * (float) i / (float) (t60.size() - 1), y = yOf (t60[i]);
+        const float x = irMode ? xOf (irHz[i]) : plot.getX() + plot.getWidth() * (float) i / (float) (t60.size() - 1);
+        const float y = yOf (irMode ? irT30[i] : t60[i]);
         if (i == 0) { curve.startNewSubPath (x, y); fill.startNewSubPath (x, plot.getBottom()); }
         else curve.lineTo (x, y);
         fill.lineTo (x, y);
     }
-    fill.lineTo (plot.getRight(), plot.getBottom());
+    fill.lineTo (curve.getCurrentPosition().x, plot.getBottom());
     fill.closeSubPath();
     g.setGradientFill (juce::ColourGradient (p->accent.withAlpha (0.28f), 0, plot.getY(),
                                             p->accent.withAlpha (0.02f), 0, plot.getBottom(), false));
@@ -191,18 +315,39 @@ void DecayView::paint (juce::Graphics& g)
     g.setColour (p->accent);
     g.strokePath (curve, juce::PathStrokeType (2.0f));
 
-    // the four targets: where DECAY, LOW DECAY and WARMTH aim
-    struct Mark { float hz, t; const char* name; };
-    const Mark marks[] = { { 90, tLow, "LOWS" }, { 707, tMid, "MIDS" }, { 3000, tHigh, "HIGHS" }, { 10000, tAir, "AIR" } };
-    for (const auto& m : marks)
+    if (irMode)
     {
-        const float x = xOf (m.hz), y = yOf (m.t);
-        g.setColour (p->warm);
-        g.fillEllipse (x - 3.5f, y - 3.5f, 7, 7);
+        for (size_t i = 0; i < irT30.size(); ++i)
+        {
+            g.setColour (p->accent);
+            g.fillEllipse (xOf (irHz[i]) - 3, yOf (irT30[i]) - 3, 6, 6);
+        }
         g.setColour (p->fg2);
         g.setFont (font (11.0f, true));
-        g.drawText (juce::String (m.name) + " " + juce::String (m.t, 2),
-                    juce::Rectangle<float> (x - 45, y - 20, 90, 14), juce::Justification::centred);
+        g.drawText (irName, plot.reduced (6, 2), juce::Justification::topRight);
+        return;
+    }
+
+    // the four targets: where DECAY, LOW DECAY, WARMTH and AIR DECAY aim; handles to drag
+    const float t[4] = { tLow, tMid, tHigh, tAir };
+    for (int b = 0; b < 4; ++b)
+    {
+        const auto m = markAt ((Band) b);
+        const bool lit = b == hover || b == dragging;
+        const float r = lit ? 6.0f : 4.5f;
+        if (lit)
+        {
+            g.setColour (p->warm.withAlpha (0.25f));
+            g.fillEllipse (m.x - 11, m.y - 11, 22, 22);
+        }
+        g.setColour (p->warm);
+        g.fillEllipse (m.x - r, m.y - r, 2 * r, 2 * r);
+        g.setColour (p->raised);
+        g.drawEllipse (m.x - r, m.y - r, 2 * r, 2 * r, 1.2f);
+        g.setColour (p->fg2);
+        g.setFont (font (11.0f, true));
+        g.drawText (juce::String (kBandName[b]) + " " + juce::String (t[b], 2),
+                    juce::Rectangle<float> (m.x - 45, m.y - 22, 90, 14), juce::Justification::centred);
     }
 }
 
@@ -210,6 +355,7 @@ void DecayView::paint (juce::Graphics& g)
 
 void ReflectionsView::update (const cushion::Reverb& r)
 {
+    irMode = false;
     left.clear(); right.clear();
     for (int side = 0; side < 2; ++side)
         for (int t = 0; t < r.earlyCount(); ++t)
@@ -223,12 +369,52 @@ void ReflectionsView::update (const cushion::Reverb& r)
     repaint();
 }
 
+void ReflectionsView::showIr (std::vector<float> l, double sampleRate)
+{
+    irMode = true;
+    ir = std::move (l);
+    irRate = sampleRate;
+    repaint();
+}
+
 void ReflectionsView::paint (juce::Graphics& g)
 {
     auto area = getLocalBounds();
-    caption (g, *p, area.removeFromTop (20), "EARLY REFLECTIONS (L ABOVE, R BELOW), AND THE TAIL");
+    caption (g, *p, area.removeFromTop (20), irMode ? "THE IMPULSE RESPONSE: ITS FIRST 150 MS (LEFT)"
+                                                    : "EARLY REFLECTIONS (L ABOVE, R BELOW), AND THE TAIL");
     panel (g, *p, area.toFloat(), p->raised);
     auto plot = area.reduced (12).withTrimmedBottom (18).toFloat();
+    if (irMode)
+    {
+        // each pixel column: the loudest sample in it, up and down (sqrt: the small ones show)
+        const float range = 150.0f;
+        const float mid = plot.getCentreY(), half = plot.getHeight() / 2.0f - 2.0f;
+        g.setColour (p->border);
+        g.drawHorizontalLine ((int) mid, plot.getX(), plot.getRight());
+        g.setFont (font (11.0f));
+        for (float ms = 0; ms <= range + 1e-3f; ms += 50.0f)
+        {
+            const float x = plot.getX() + plot.getWidth() * ms / range;
+            g.setColour (p->muted);
+            g.drawText (juce::String ((int) ms) + " ms", juce::Rectangle<float> (ms < 1 ? x : x - 48, plot.getBottom() + 3, 48, 14),
+                        ms < 1 ? juce::Justification::centredLeft : juce::Justification::centredRight);
+        }
+        if (ir.empty()) return;
+        const size_t n = std::min (ir.size(), (size_t) (range * 0.001 * irRate));
+        float peak = 1e-9f;
+        for (size_t i = 0; i < n; ++i) peak = juce::jmax (peak, std::fabs (ir[i]));
+        const int cols = juce::jmax (1, (int) plot.getWidth());
+        g.setColour (p->accent);
+        for (int c = 0; c < cols; ++c)
+        {
+            const size_t i0 = n * (size_t) c / (size_t) cols, i1 = juce::jmax (i0 + 1, n * (size_t) (c + 1) / (size_t) cols);
+            float hi = 0, lo = 0;
+            for (size_t i = i0; i < i1 && i < n; ++i) { hi = juce::jmax (hi, ir[i]); lo = juce::jmin (lo, ir[i]); }
+            const float x = plot.getX() + (float) c + 0.5f;
+            g.drawLine (x, mid - half * std::sqrt (hi / peak), x, mid + half * std::sqrt (-lo / peak), 1.0f);
+        }
+        return;
+    }
     if (left.empty()) return;
 
     float last = tailMs;
@@ -310,6 +496,7 @@ CushionEditor::Knob& CushionEditor::add (const juce::String& id, const juce::Str
     addAndMakeVisible (k->slider);
     addAndMakeVisible (k->name);
     k->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.state, id, k->slider);
+    k->slider.getProperties().set ("id", id);
     if (auto* prm = proc.state.getParameter (id))      // the unit after the value: 1.10 s, 6.0 ms, 60%, 0.90x
     {
         const auto unit = prm->getLabel();
@@ -335,6 +522,8 @@ CushionEditor::CushionEditor (CushionProcessor& p)
                                          "bass, so a small room doesn't boom.");
     auto& warmth = add ("warmth", "Warmth", "carpet and fabric: how much sooner the highs and the air die than "
                                             "the mids. It also darkens the later reflections.");
+    auto& air = add ("air", "Air Decay", "the air's decay (around 10 kHz) against what WARMTH gives it: under 1 "
+                                         "it dies sooner still, over 1 it lingers.");
     auto& early = add ("early", "Early", "the early reflections' level: the near walls. They go to the output "
                                          "only, never into the tail (their pattern would colour it).");
     auto& diff = add ("diffusion", "Diffusion", "smears each group of reflections: 0 distinct taps, 100 soft bursts.");
@@ -348,12 +537,26 @@ CushionEditor::CushionEditor (CushionProcessor& p)
     mix = &m;
 
     groups = { { "ROOM", { &size, &room, &pre }, {} },
-               { "DECAY", { &decay, &low, &warmth }, {} },
+               { "DECAY", { &decay, &low, &warmth, &air }, {} },
                { "REFLECTIONS", { &early, &diff }, {} },
                { "SPACE", { &motion, &width, &tone }, {} } };
 
-    decayView.getProperties().set ("hint", juce::String ("The decay time at each frequency, as the room now stands: "
-        "read back from what each delay line loses on each pass. The dots are where LOW DECAY, DECAY and WARMTH aim."));
+    decayView.getProperties().set ("hint", juce::String ("The decay time at each frequency, read back from what each "
+        "delay line loses on each pass. Drag a dot up or down: LOWS sets LOW DECAY, MIDS sets DECAY, HIGHS sets "
+        "WARMTH, AIR sets AIR DECAY. Double-click a dot for its default."));
+    decayView.onGrab = [this] (DecayView::Band b) { if (auto* prm = bandParam (b)) prm->beginChangeGesture(); };
+    decayView.onRelease = [this] (DecayView::Band b) { if (auto* prm = bandParam (b)) prm->endChangeGesture(); };
+    decayView.onDrag = [this] (DecayView::Band b, float seconds) { dragBand (b, seconds); };
+    decayView.onReset = [this] (DecayView::Band b)
+    {
+        if (auto* prm = bandParam (b))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->getDefaultValue());
+            prm->endChangeGesture();
+            refreshDisplays();
+        }
+    };
     reflectionsView.getProperties().set ("hint", juce::String ("The early reflections, each one a stem (its height, "
         "its level; the later ones darker, after more fabric). The shaded part is the tail, from its first echo."));
     addAndMakeVisible (decayView);
@@ -374,6 +577,15 @@ CushionEditor::CushionEditor (CushionProcessor& p)
                   : theme == cushionui::Theme::light ? cushionui::Theme::dark : cushionui::Theme::system, true);
     };
     addAndMakeVisible (lookButton);
+
+    // ENGINE: the live reverb, or an impulse response to compare it with
+    if (auto* prm = dynamic_cast<juce::AudioParameterChoice*> (proc.state.getParameter ("engine")))
+        engineBox.addItemList (prm->choices, 1);
+    engineBox.getProperties().set ("hint", juce::String ("Engine: Cushion as it plays live, or an impulse response "
+        "to compare it with (Cushion's earlier voicings, Vane's Room, Schroeder's 1962 reverberator, decaying noise), "
+        "each at Cushion's level. With an IR, only MIX, PRE-DELAY, WIDTH and TONE act."));
+    engineAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.state, "engine", engineBox);
+    addAndMakeVisible (engineBox);
     {
         juce::PropertiesFile settings (settingsFile());
         theme = themeFrom (settings.getValue ("look", "system"));
@@ -407,13 +619,75 @@ CushionEditor::~CushionEditor()
 
 void CushionEditor::timerCallback()
 {
-    const auto p = proc.readParams();
-    if (! first && ! cushion::Reverb::differs (p, shown)) return;
-    first = false;
-    shown = p;
-    preview.setParams (p);
-    decayView.update (preview);
-    reflectionsView.update (preview);
+    refreshDisplays();
+}
+
+void CushionEditor::refreshDisplays()
+{
+    const int ir = proc.engineIr();
+    if (ir >= 0)
+    {
+        // IR mode: the impulse response, once rendered (the renderer takes a moment the first time)
+        if (ir == shownEngine && shownIrReady) return;
+        std::vector<float> left;
+        double rate = 0;
+        const bool ready = proc.irForDisplay (ir, left, rate);
+        std::vector<float> hz, t30;
+        if (ready)
+            for (float f : { 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f })
+            {
+                hz.push_back (f);
+                t30.push_back ((float) cushion::analysis::decayOf (cushion::analysis::octaveBand (left, f, rate), rate).t30);
+            }
+        decayView.showIr (std::move (hz), std::move (t30), cushion::refs::displayName (ir));
+        reflectionsView.showIr (std::move (left), rate);
+        shownEngine = ir;
+        shownIrReady = ready;
+    }
+    else
+    {
+        const auto p = proc.readParams();
+        if (! first && shownEngine == -1 && ! cushion::Reverb::differs (p, shown)) return;
+        first = false;
+        shown = p;
+        shownEngine = -1;
+        preview.setParams (p);
+        preview.settle();
+        decayView.update (preview);
+        reflectionsView.update (preview);
+    }
+    // in IR mode, the knobs that shape the room do nothing: shown faint (they still set the live room)
+    for (auto& k : knobs)
+    {
+        const auto id = k->attachment != nullptr ? k->slider.getProperties()["id"].toString() : juce::String();
+        const bool acts = ir < 0 || id == "mix" || id == "predelay" || id == "width" || id == "tone";
+        k->slider.setAlpha (acts ? 1.0f : 0.35f);
+        k->name.setAlpha (acts ? 1.0f : 0.35f);
+    }
+}
+
+juce::RangedAudioParameter* CushionEditor::bandParam (DecayView::Band b) const
+{
+    const char* id = b == DecayView::lows ? "low" : b == DecayView::mids ? "decay" : b == DecayView::highs ? "warmth"
+                   : b == DecayView::air ? "air" : nullptr;
+    return id != nullptr ? proc.state.getParameter (id) : nullptr;
+}
+
+// a decay display's point dragged: the time it is set to, as the parameter its band answers to
+void CushionEditor::dragBand (DecayView::Band b, float seconds)
+{
+    auto p = proc.readParams();
+    float value = 0;
+    switch (b)
+    {
+        case DecayView::lows:  cushion::setLowsDecay (p, seconds);  value = p.low; break;
+        case DecayView::mids:  cushion::setMidsDecay (p, seconds);  value = p.decay; break;
+        case DecayView::highs: cushion::setHighsDecay (p, seconds); value = p.warmth; break;
+        case DecayView::air:   cushion::setAirDecay (p, seconds);   value = p.air; break;
+        case DecayView::none:  return;
+    }
+    if (auto* prm = bandParam (b)) prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+    refreshDisplays();
 }
 
 void CushionEditor::showHint (juce::Component* over)
@@ -499,6 +773,7 @@ void CushionEditor::resized()
     auto area = getLocalBounds();
     area.removeFromTop (px (56));
     lookButton.setBounds (juce::Rectangle<int> (getWidth() - px (24) - px (112), px (15), px (112), px (26)));
+    engineBox.setBounds (juce::Rectangle<int> (lookButton.getX() - px (12) - px (250), px (15), px (250), px (26)));
     hint.setBounds (area.removeFromBottom (px (44)).reduced (px (28), px (10)));
     area.reduce (px (24), 0);
     area.removeFromBottom (px (6));
@@ -529,7 +804,7 @@ void CushionEditor::resized()
         auto& gr = groups[i];
         gr.area = juce::Rectangle<int> (area.getX() + col * (colW + gap), area.getY() + row * (rowH + gap), colW, rowH);
         auto inner = gr.area.reduced (px (8), px (8)).withTrimmedTop (px (18));
-        const int slots = 3, w = inner.getWidth() / slots;
+        const int slots = juce::jmax (3, (int) gr.knobs.size()), w = inner.getWidth() / slots;
         int x = inner.getX() + (slots - (int) gr.knobs.size()) * w / 2;    // (two knobs: centred)
         // each knob a block (its name, the dial, its value), the blocks centred in the group
         const int dial = juce::jmin (w - px (10), inner.getHeight() - px (52)), nameH = px (20), valueH = px (20);

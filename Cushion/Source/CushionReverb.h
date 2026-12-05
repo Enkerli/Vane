@@ -32,7 +32,8 @@
 namespace cushion
 {
 
-// What the panel sets.
+// What the panel sets. Every change is gentle: a knob can move while the sound plays and add nothing of its
+// own (no click, no zipper). How each one moves is in Reverb::setParams.
 struct Params
 {
     float mix = 0.3f;         // wet share, 0..1 (equal power: 0.5 is -3 dB each)
@@ -41,6 +42,7 @@ struct Params
     float low = 0.9f;         // the lows' decay (below ~180 Hz) as a share of DECAY, 0.5 .. 1.5 (wood
                               // panels take some bass: under 1 keeps a small room from booming)
     float warmth = 0.6f;      // 0..1: how much sooner the highs and the air die than the mids (carpet, fabric)
+    float air = 1.0f;         // the air's decay (~10 kHz) against what WARMTH gives it, 0.5 .. 1.5
     float early = 0.7f;       // 0..1: the early reflections' level
     float diffusion = 0.6f;   // 0..1: the reflections smeared (0: distinct taps; 1: soft bursts)
     float predelay = 6.0f;    // ms, 0..60
@@ -49,6 +51,33 @@ struct Params
     float tone = 0.5f;        // 0..1: the wet's tilt, darker to brighter (0.5 flat)
     uint32_t seed = 1;        // another room of the same kind: other reflection times, delays, signs
 };
+
+// The four decay times (s) the knobs ask for: lows, mids, highs (~3 kHz), air (~10 kHz); and back, from the
+// times to the knobs (the panel's decay display sets them by dragging its points)
+struct DecayTimes { float low, mid, high, air; };
+
+inline DecayTimes decayTimesOf (const Params& p)
+{
+    DecayTimes t;
+    t.mid = p.decay;
+    t.low = p.decay * p.low;
+    t.high = std::max (0.08f, p.decay * (1.0f - 0.65f * p.warmth));
+    t.air = std::max (0.06f, t.high * (1.0f - 0.6f * p.warmth) * p.air);
+    return t;
+}
+// DECAY from the mids; LOW from the lows; WARMTH from the highs (the air follows it, as WARMTH moves both);
+// AIR from the air. Each clamped to its knob's range.
+inline void setMidsDecay (Params& p, float seconds) { p.decay = std::clamp (seconds, 0.2f, 4.0f); }
+inline void setLowsDecay (Params& p, float seconds) { p.low = std::clamp (seconds / p.decay, 0.5f, 1.5f); }
+inline void setHighsDecay (Params& p, float seconds)
+{
+    p.warmth = std::clamp ((1.0f - seconds / p.decay) / 0.65f, 0.0f, 1.0f);
+}
+inline void setAirDecay (Params& p, float seconds)
+{
+    const float high = std::max (0.08f, p.decay * (1.0f - 0.65f * p.warmth));
+    p.air = std::clamp (seconds / std::max (1e-3f, high * (1.0f - 0.6f * p.warmth)), 0.5f, 1.5f);
+}
 
 // The voicing: the network's shape, not on the panel. The defaults are what cushion-measure's sweeps chose
 // (docs/DESIGN.md has the tables). Set before prepare().
@@ -99,22 +128,27 @@ struct FirstOrder
     void clear() { z = 0; }
     float magnitude (float hz, float fs) const   // |H| at a frequency
     {
-        const float w = 6.2831853f * hz / fs, c = std::cos (w), s = std::sin (w);
+        const float w = 6.2831853f * hz / fs;
+        return magnitudeAt (std::cos (w), std::sin (w));
+    }
+    float magnitudeAt (float c, float s) const   // |H| at the frequency whose cos and sin (of w) are given
+    {
         const float nr = b0 + b1 * c, ni = -b1 * s, dr = 1 + a1 * c, di = -a1 * s;
         return std::sqrt ((nr * nr + ni * ni) / (dr * dr + di * di));
     }
     // shelves by the bilinear transform (prewarped at fc): gain g (linear) below fc (low) or above (high),
     // 1 on the other side, the transition at fc on a log scale (the geometric mean of the two corners)
-    void lowShelf (float g, float fc, float fs)
+    void lowShelf (float g, float fc, float fs) { lowShelfK (g, prewarp (fc, fs)); }
+    void highShelf (float g, float fc, float fs) { highShelfK (g, prewarp (fc, fs)); }
+    static float prewarp (float fc, float fs) { return std::tan (3.14159265f * std::min (fc, 0.45f * fs) / fs); }
+    void lowShelfK (float g, float K)
     {
-        const float K = std::tan (3.14159265f * std::min (fc, 0.45f * fs) / fs), a = std::sqrt (g), b = 1.0f / a;
-        const float d0 = 1 + b * K;
+        const float a = std::sqrt (g), b = 1.0f / a, d0 = 1 + b * K;
         b0 = (1 + a * K) / d0; b1 = (a * K - 1) / d0; a1 = (b * K - 1) / d0;
     }
-    void highShelf (float g, float fc, float fs)
+    void highShelfK (float g, float K)
     {
-        const float K = std::tan (3.14159265f * std::min (fc, 0.45f * fs) / fs), a = std::sqrt (g), b = 1.0f / a;
-        const float d0 = b + K;
+        const float a = std::sqrt (g), b = 1.0f / a, d0 = b + K;
         b0 = (a + K) / d0; b1 = (K - a) / d0; a1 = (K - b) / d0;
     }
 };
@@ -167,8 +201,111 @@ inline void hadamard (float* v, int n, float scale)
             }
     for (int i = 0; i < n; ++i) v[i] *= scale;
 }
+
+// a one-pole glide's coefficient: a time constant in seconds, for a step taken every `every` samples
+inline float glide (float seconds, float fs, int every = 1)
+{
+    return 1.0f - std::exp (-(float) every / std::max (1.0f, seconds * fs));
+}
+// a raised cosine from 0 to 1 over x in 0..1: the crossfades' shape (equal gain: the two sides are the same
+// sound, a few milliseconds apart, so their sum keeps its level)
+inline float rise (float x) { return 0.5f - 0.5f * std::cos (3.14159265f * std::clamp (x, 0.0f, 1.0f)); }
 } // namespace detail
 
+// WIDTH and TONE on a wet signal, each smoothed (no step when a knob moves). TONE is a tilt: the signal plus a
+// share of its lows (below 250 Hz, a one-pole lowpass) and of its highs (above 2.5 kHz, what a one-pole lowpass
+// leaves): fixed filters, moving gains, so a sweep never changes a filter's coefficients. The live reverb's wet
+// goes through one; so does the impulse responses' (the plugin's IR mode), so the knobs act the same on both.
+class Colour
+{
+public:
+    void prepare (float sampleRate)
+    {
+        fs = sampleRate;
+        lpA = 1.0f - std::exp (-6.2831853f * 250.0f / fs);
+        hpA = 1.0f - std::exp (-6.2831853f * 2500.0f / fs);
+        k = detail::glide (0.015f, fs);
+        clear(); snap();
+    }
+    void set (float width, float tone)
+    {
+        widthT = std::clamp (width, 0.0f, 1.0f);
+        const float t = (std::clamp (tone, 0.0f, 1.0f) - 0.5f) * 2.0f;             // -1 .. 1: up to 6 dB of tilt
+        lowT = std::pow (10.0f, -3.0f * t / 20.0f) - 1.0f;                           // 3 dB at 250 Hz, the other way
+        highT = std::pow (10.0f, 6.0f * t / 20.0f) - 1.0f;                           // 6 dB at 2.5 kHz
+    }
+    void snap() { widthNow = widthT; lowNow = lowT; highNow = highT; }
+    void clear() { for (auto* z : { lp, hp }) z[0] = z[1] = 0; }
+    void process (float& L, float& R)
+    {
+        widthNow += k * (widthT - widthNow);
+        lowNow += k * (lowT - lowNow);
+        highNow += k * (highT - highNow);
+        const float mid = 0.5f * (L + R), side = 0.5f * (L - R) * widthNow;
+        float x[2] = { mid + side, mid - side };
+        for (int c = 0; c < 2; ++c)
+        {
+            lp[c] += lpA * (x[c] - lp[c]);
+            hp[c] += hpA * (x[c] - hp[c]);
+            x[c] += lowNow * lp[c] + highNow * (x[c] - hp[c]);
+        }
+        L = x[0]; R = x[1];
+    }
+private:
+    float fs = 48000, lpA = 0, hpA = 0, k = 0.01f;
+    float widthT = 0.8f, widthNow = 0.8f, lowT = 0, lowNow = 0, highT = 0, highNow = 0;
+    float lp[2] {}, hp[2] {};
+};
+
+// A pre-delay that never jumps: a new time is reached by a short crossfade from the old read point to the new
+// one (no pitch glide, no click). While a crossfade runs, a further change waits for it, then goes straight to
+// the latest time. Mono (the plugin's IR mode feeds its convolution the sum of the two sides).
+class PreDelay
+{
+public:
+    void prepare (float sampleRate, float maxMs)
+    {
+        fs = sampleRate;
+        buf.allocate ((int) std::ceil (maxMs * 0.001f * fs) + 2);
+        step = 1.0f / std::max (1.0f, kFadeMs * 0.001f * fs);
+        clear();
+    }
+    void set (float ms) { want = std::clamp ((int) std::lround (ms * 0.001f * fs), 0, buf.mask - 1); }
+    void snap() { now = next = want; x = 1; }
+    void clear() { buf.clear(); snap(); }
+    float process (float in)
+    {
+        buf.push (in);
+        if (x >= 1.0f)
+        {
+            if (want == now) return buf.at (now);
+            next = want; x = 0;
+        }
+        x += step;
+        const float g = detail::rise (x), y = (1 - g) * buf.at (now) + g * buf.at (next);
+        if (x >= 1.0f) now = next;
+        return y;
+    }
+private:
+    static constexpr float kFadeMs = 30.0f;
+    float fs = 48000, step = 0.001f, x = 1;
+    detail::Delay buf;
+    int now = 0, next = 0, want = 0;
+};
+
+// How each knob moves (what Alex's first tests asked for: no knob makes a noise of its own):
+//   MIX, WIDTH, TONE, EARLY, DIFFUSION, and WARMTH on the reflections: their gains glide (15 ms).
+//   DECAY, LOW DECAY, WARMTH and AIR on the tail: the four decay times glide (60 ms, on a log scale), and every
+//     line's filters are recomputed from them every 16 samples while they move, a tiny step each time.
+//   MOTION: its depth glides (100 ms); the rotations keep turning from where they were.
+//   SIZE: the lines' lengths glide (as a tape's speed would: the tail bends in pitch while it moves, a little),
+//     their losses following their lengths; the reflections, whose pattern SIZE scales, crossfade (40 ms) from
+//     the old pattern to the new.
+//   PRE-DELAY: the reflections and the tail's input crossfade (40 ms) from the old time to the new.
+//   ROOM: another room is another network. The new one is built beside the old, empty, and takes the input over
+//     (20 ms); the old one rings out, faded over half the decay time (0.3 .. 1.5 s), and is cleared afterwards,
+//     a few lines a block. The reflections crossfade to the new room's.
+// A change that arrives while its crossfade runs waits for it, then goes straight to the latest value.
 class Reverb
 {
 public:
@@ -180,29 +317,71 @@ public:
     void prepare (double sampleRate)
     {
         fs = (float) sampleRate;
+        nLines = std::clamp (design.lines, 2, kLines);
+        while (nLines & (nLines - 1)) --nLines;                                  // (a power of two)
+        lineScale = 1.0f / std::sqrt ((float) nLines);
+        nTaps = std::clamp (design.erTaps, 8, kTaps);
         const float longest = 1.5f * 1.05f * 0.001f * design.lineMaxMs * 1.2f;   // (x size, jitter)
-        for (auto& l : line) l.allocate ((int) std::ceil (longest * fs) + 8);
+        for (auto& n : net)
+            for (auto& l : n.line) l.allocate ((int) std::ceil (longest * fs) + 8);
         const float erEnd = 0.001f * (25.0f + (design.erEndMs - 25.0f) * 1.5f);
         for (auto& b : pre) b.allocate ((int) std::ceil ((0.061f + erEnd + 0.002f) * fs)); // pre-delay + reflections
-        for (int c = 0; c < 2; ++c)
-            for (int g = 0; g < kGroups; ++g)
-                ap[c][g].d.allocate ((int) std::ceil (0.006f * fs));
-        built = false;
+        for (auto& e : es)
+            for (int c = 0; c < 2; ++c)
+                for (int g = 0; g < kGroups; ++g)
+                    e.ap[c][g].d.allocate ((int) std::ceil (0.006f * fs));
+        colour.prepare (fs);
+        kLowK = detail::FirstOrder::prewarp (kLowHz, fs);
+        kHighK = detail::FirstOrder::prewarp (kHighHz, fs);
+        kAirK = detail::FirstOrder::prewarp (kAirHz, fs);
+        const float wm = 6.2831853f * kMidHz / fs;
+        midC = std::cos (wm); midS = std::sin (wm);
+        kGain = detail::glide (0.015f, fs);
+        kDecay = detail::glide (0.06f, fs, 16);
+        kMotion = detail::glide (0.1f, fs, 16);
+        kLate = detail::glide (0.005f, fs);
+        kGlide = detail::glide (0.1f, fs);
+        inStep = 1.0f / (0.02f * fs);
+        earlyStep = 1.0f / (0.04f * fs);
+        prepared = true;
         setParams (p);
         reset();
     }
 
+    // silence, and every knob where it is set (no glide)
     void reset()
     {
-        for (auto& l : line) l.clear();
+        if (! prepared) return;
+        for (auto& n : net) { for (auto& l : n.line) l.clear(); n.cleared = kLines; }
         for (auto& b : pre) b.clear();
-        for (int c = 0; c < 2; ++c)
-            for (int g = 0; g < kGroups; ++g) { ap[c][g].d.clear(); lp[c][g] = 0; }
-        for (auto& f : att) for (auto& s : f) s.clear();
-        for (auto& t : toneF) for (auto& s : t) s.clear();
-        for (int k = 0; k < nLines; ++k) lenNow[k] = lenTarget[k];
+        for (auto& e : es) clearEarly (e);
+        colour.clear();
         tick = 0;
+        settle();
+    }
+
+    // every knob where it is set at once, without touching what plays (the displays' copy, tools, tests)
+    void settle()
+    {
+        if (! prepared) return;
+        makePlan (p.seed, p.size);
+        Net& n = net[cur];
+        planToNet (n, p.seed, true);
+        n.on = true; n.in = 1; n.inTarget = 1; n.fadeLeft = 0;
+        net[1 - cur].on = false;
+        planToEarly (es[ec]);
+        fading = false;
+        std::copy (tTarget, tTarget + 4, tNow);
+        decayMoving = false;
+        coefs (n, false);
+        lateNow = lateTarget();
+        erGain = erGainT; apG = apGT;
+        for (int g = 0; g < kGroups; ++g) lpA[g] = lpAT[g];
+        colour.snap();
         mixNow = mixTarget;
+        motionNow = motionT;
+        turn (n, false);
+        sizeDirty = false;
     }
 
     void setParams (const Params& np)
@@ -213,19 +392,32 @@ public:
         q.decay = std::clamp (q.decay, 0.2f, 4.0f);
         q.low = std::clamp (q.low, 0.5f, 1.5f);
         q.warmth = std::clamp (q.warmth, 0.0f, 1.0f);
+        q.air = std::clamp (q.air, 0.5f, 1.5f);
         q.early = std::clamp (q.early, 0.0f, 1.0f);
         q.diffusion = std::clamp (q.diffusion, 0.0f, 1.0f);
         q.predelay = std::clamp (q.predelay, 0.0f, 60.0f);
         q.motion = std::clamp (q.motion, 0.0f, 1.0f);
         q.width = std::clamp (q.width, 0.0f, 1.0f);
         q.tone = std::clamp (q.tone, 0.0f, 1.0f);
-        const bool room = ! built || q.seed != p.seed || differs (q.size, p.size) || differs (q.predelay, p.predelay);
+        if (differs (q.size, p.size)) sizeDirty = true;
         p = q;
         mixTarget = q.mix;
-        if (room) buildRoom();
-        built = true;
-        setDecay();
-        setColour();
+
+        // the tail's four decay times (log seconds: a glide in proportion)
+        const auto t = decayTimesOf (q);
+        const float logs[4] = { std::log (t.low), std::log (t.mid), std::log (t.high), std::log (t.air) };
+        for (int i = 0; i < 4; ++i)
+            if (differs (logs[i], tTarget[i])) { tTarget[i] = logs[i]; decayMoving = true; }
+
+        // the reflections' colour and level, MOTION, WIDTH and TONE
+        const float w = q.warmth;
+        const float hz[kGroups] = { 12000.0f * (1 - 0.5f * w), 6500.0f * (1 - 0.5f * w), 3500.0f * (1 - 0.5f * w) };
+        for (int g = 0; g < kGroups; ++g)
+            lpAT[g] = 1.0f - std::exp (-6.2831853f * std::min (hz[g], 0.45f * fs) / fs);
+        apGT = 0.7f * q.diffusion;
+        erGainT = design.earlyLevel * q.early;
+        motionT = q.motion;
+        colour.set (q.width, q.tone);
     }
 
     const Params& params() const { return p; }
@@ -235,111 +427,65 @@ public:
     static bool differs (const Params& a, const Params& b)
     {
         return differs (a.mix, b.mix) || differs (a.size, b.size) || differs (a.decay, b.decay) || differs (a.low, b.low)
-            || differs (a.warmth, b.warmth) || differs (a.early, b.early) || differs (a.diffusion, b.diffusion)
-            || differs (a.predelay, b.predelay) || differs (a.motion, b.motion) || differs (a.width, b.width)
-            || differs (a.tone, b.tone) || a.seed != b.seed;
+            || differs (a.warmth, b.warmth) || differs (a.air, b.air) || differs (a.early, b.early)
+            || differs (a.diffusion, b.diffusion) || differs (a.predelay, b.predelay) || differs (a.motion, b.motion)
+            || differs (a.width, b.width) || differs (a.tone, b.tone) || a.seed != b.seed;
     }
     bool active() const { return mixTarget > 0.0005f || mixNow > 0.0005f; }
 
     // the four decay times the network aims at (s): lows, mids, highs (~3 kHz), air (~10 kHz)
     void decayTimes (float& tLow, float& tMid, float& tHigh, float& tAir) const
     {
-        tMid = p.decay;
-        tLow = p.decay * p.low;
-        tHigh = std::max (0.08f, p.decay * (1.0f - 0.65f * p.warmth));
-        tAir = std::max (0.06f, tHigh * (1.0f - 0.6f * p.warmth));
+        const auto t = decayTimesOf (p);
+        tLow = t.low; tMid = t.mid; tHigh = t.high; tAir = t.air;
     }
 
     /** In place or not; inR/outR may be null (mono). Mix 0 passes the input untouched and computes nothing. */
     void process (const float* inL, const float* inR, float* outL, float* outR, int n)
     {
-        using namespace detail;
         if (! active())
         {
             for (int i = 0; i < n; ++i) { outL[i] = inL[i]; if (outR) outR[i] = inR ? inR[i] : inL[i]; }
             return;
         }
+        update();
         for (int i = 0; i < n; ++i)
         {
             const float xL = inL[i], xR = inR ? inR[i] : inL[i];
+            float wL, wR;
+            wet (xL, xR, wL, wR);
             mixNow += 0.0015f * (mixTarget - mixNow);
-            pre[0].push (xL); pre[1].push (xR);
-
-            // early: each output side's taps, in three groups, each darker and more smeared than the last
-            float er[2] = { 0, 0 };
-            for (int c = 0; c < 2; ++c)
-            {
-                float gsum[kGroups] = { 0, 0, 0 };
-                for (int t = 0; t < nTaps; ++t)
-                {
-                    const Tap& tp = taps[c][t];
-                    gsum[tp.group] += tp.gain * pre[tp.side].at (tp.delay);
-                }
-                for (int g = 0; g < kGroups; ++g)
-                {
-                    lp[c][g] += lpA[g] * (gsum[g] - lp[c][g]);
-                    er[c] += ap[c][g].process (lp[c][g]);
-                }
-            }
-            const float dL = pre[0].at (preSamples), dR = pre[1].at (preSamples);
-
-            // late: read every line, take what one pass loses, turn and mix, feed back with the input
-            float o[kLines], v[kLines];
-            for (int k = 0; k < nLines; ++k)
-            {
-                lenNow[k] += 0.0002f * (lenTarget[k] - lenNow[k]);              // (SIZE: a slow glide)
-                float r = line[k].atFrac (lenNow[k] - 1.0f);
-                for (auto& s : att[k]) r = s.process (r);
-                o[k] = r * gMid[k];
-                v[k] = o[k];
-            }
-            if ((tick & 15) == 0) turn();
-            ++tick;
-            const int h = nLines / 2;
-            for (int q = 0; q < h; ++q)                                          // MOTION: Givens rotations
-            {
-                const float a = v[q], b = v[q + h];
-                v[q] = rc[q] * a - rs[q] * b;
-                v[q + h] = rs[q] * a + rc[q] * b;
-            }
-            hadamard (v, nLines, lineScale);
-            const float uL = design.erToLate * er[0] + design.directToLate * dL;
-            const float uR = design.erToLate * er[1] + design.directToLate * dR;
-            float lateL = 0, lateR = 0;
-            for (int k = 0; k < nLines; ++k)
-            {
-                line[k].push (v[k] + bL[k] * uL + bR[k] * uR + kDenormal);
-                lateL += cL[k] * o[k];
-                lateR += cR[k] * o[k];
-            }
-            kDenormal = -kDenormal;
-
-            float wL = erGain * er[0] + lateGain * lateL, wR = erGain * er[1] + lateGain * lateR;
-            const float mid = 0.5f * (wL + wR), side = 0.5f * (wL - wR) * p.width;
-            wL = mid + side; wR = mid - side;
-            for (auto& s : toneF[0]) wL = s.process (wL);
-            for (auto& s : toneF[1]) wR = s.process (wR);
-            const float dry = std::sqrt (1.0f - mixNow), wet = std::sqrt (mixNow);
-            outL[i] = dry * xL + wet * wL;
-            if (outR) outR[i] = dry * xR + wet * wR;
+            const float dry = std::sqrt (1.0f - mixNow), wt = std::sqrt (mixNow);
+            outL[i] = dry * xL + wt * wL;
+            if (outR) outR[i] = dry * xR + wt * wR;
         }
+    }
+
+    /** The wet only (WIDTH and TONE applied; MIX ignored): for a host that mixes it itself (the plugin, which
+        crossfades it with its impulse responses). inR may be null (mono in). */
+    void processWet (const float* inL, const float* inR, float* wetL, float* wetR, int n)
+    {
+        update();
+        for (int i = 0; i < n; ++i)
+            wet (inL[i], inR ? inR[i] : inL[i], wetL[i], wetR[i]);
     }
 
     // (tests, tools) the network's size and its delay lengths, in samples
     int lineCount() const { return nLines; }
-    int lineLength (int k) const { return (int) lenTarget[k]; }
+    int lineLength (int k) const { return (int) net[cur].lenTarget[k]; }
 
     // (displays, tools; not real-time) what the room is, read back from what was built:
     // the decay time (T60, s) at a frequency, from each line's actual loss per pass, averaged over the lines
     float decayAt (float hz) const
     {
+        const Net& n = net[cur];
         double sum = 0;
         for (int k = 0; k < nLines; ++k)
         {
-            float g = gMid[k];
-            for (const auto& s : att[k]) g *= s.magnitude (hz, fs);
+            float g = n.gMid[k];
+            for (const auto& s : n.att[k]) g *= s.magnitude (hz, fs);
             const float db = 20.0f * std::log10 (std::max (g, 1e-9f));
-            sum += db < 0 ? -60.0 * (double) lenTarget[k] / (double) fs / (double) db : 100.0;
+            sum += db < 0 ? -60.0 * (double) n.lenNow[k] / (double) fs / (double) db : 100.0;
         }
         return (float) (sum / std::max (1, nLines));
     }
@@ -347,29 +493,63 @@ public:
     int earlyCount() const { return nTaps; }
     void earlyTap (int side, int t, float& ms, float& gain, int& group) const
     {
-        const Tap& tp = taps[side & 1][std::clamp (t, 0, nTaps - 1)];
-        ms = 1000.0f * (float) tp.delay / fs; gain = tp.gain; group = tp.group;
+        const Early& e = es[ec];
+        const Tap& tp = e.taps[side & 1][std::clamp (t, 0, nTaps - 1)];
+        ms = 1000.0f * (float) (e.pre + tp.delay) / fs; gain = tp.gain; group = tp.group;
     }
     // when the tail's first echoes arrive (ms, after the input): the shortest line, after the pre-delay
     float tailStartMs() const
     {
         float shortest = 1e9f;
-        for (int k = 0; k < nLines; ++k) shortest = std::min (shortest, lenTarget[k]);
-        return 1000.0f * ((float) preSamples + shortest) / fs;
+        for (int k = 0; k < nLines; ++k) shortest = std::min (shortest, net[cur].lenTarget[k]);
+        return 1000.0f * ((float) es[ec].pre + shortest) / fs;
     }
+    // (tests) whether a ROOM change or a crossfade is still under way
+    bool changing() const { return net[1 - cur].on || fading || decayMoving || net[cur].gliding; }
 
 private:
     struct Tap { int delay = 0; float gain = 0; uint8_t side = 0, group = 0; };
 
-    void buildRoom()
+    // one late network: its lines, their lengths and losses, its signs and rotations
+    struct Net
     {
-        detail::Rng rng (p.seed);
-        nLines = std::clamp (design.lines, 2, kLines);
-        while (nLines & (nLines - 1)) --nLines;                                  // (a power of two)
-        lineScale = 1.0f / std::sqrt ((float) nLines);
-        nTaps = std::clamp (design.erTaps, 8, kTaps);
-        const float scale = 0.6f + 0.9f * p.size;
-        preSamples = (int) std::lround (p.predelay * 0.001f * fs);
+        detail::Delay line[kLines];
+        float lenTarget[kLines] {}, lenNow[kLines] {}, gMid[kLines] {};
+        detail::FirstOrder att[kLines][3];
+        float bL[kLines] {}, bR[kLines] {}, cL[kLines] {}, cR[kLines] {};
+        float rate[kLines / 2] {}, phase[kLines / 2] {}, rc[kLines / 2] {}, rs[kLines / 2] {};
+        uint32_t seed = 0;
+        bool on = false, gliding = false;
+        float in = 1, inTarget = 1;          // its input's share, 0..1 (a ROOM change hands the input over)
+        float step[kLines][10] {};           // the filters' and gains' increments a sample, toward the new losses
+        int rampLeft = 0;
+        int fadeLeft = 0, fadeLen = 1;       // ringing out: its output fading
+        int cleared = kLines;                // after it stops: how many lines are cleared again
+    };
+    // one set of early reflections and the pre-delay with them
+    struct Early
+    {
+        Tap taps[2][kTaps];
+        detail::Allpass ap[2][kGroups];
+        float lp[2][kGroups] {};
+        int pre = 0;
+        uint32_t seed = 0;
+        float size = -1, predelay = -1;
+    };
+    // what a seed and a size make (computed in place: nothing allocated)
+    struct Plan
+    {
+        float len[kLines], bL[kLines], bR[kLines], cL[kLines], cR[kLines], rate[kLines / 2], phase[kLines / 2];
+        Tap taps[2][kTaps];
+        int apLen[2][kGroups];
+    };
+
+    // The room a seed and a size make: the random draws in the order 0.3.0 made them, so each ROOM is the room it was.
+    void makePlan (uint32_t seed, float size)
+    {
+        detail::Rng rng (seed);
+        Plan& pl = plan;
+        const float scale = 0.6f + 0.9f * size;
 
         // the late network: the lengths spread on a log scale over the design's range (x scale), each
         // jittered within its step, then the next prime number of samples, all different (no common factors:
@@ -380,17 +560,14 @@ private:
         {
             const float x = lo + (hi - lo) * ((float) k + 0.5f + 0.8f * (rng.uni() - 0.5f)) / (float) nLines;
             const int n = detail::nextPrime (std::max ((int) std::exp (x), prev + 1));
-            lenTarget[k] = (float) n;
+            pl.len[k] = (float) n;
             prev = n;
         }
-        if (! built)
-            for (int k = 0; k < nLines; ++k) lenNow[k] = lenTarget[k];
         // the lines' order shuffled, so neighbours in the matrix are not neighbours in length
         for (int k = nLines - 1; k > 0; --k)
         {
             const int j = (int) (rng.next() % (uint32_t) (k + 1));
-            std::swap (lenTarget[k], lenTarget[j]);
-            std::swap (lenNow[k], lenNow[j]);
+            std::swap (pl.len[k], pl.len[j]);
         }
 
         // in and out: random signs. R reads half the lines with their sign flipped, so the two outputs are
@@ -401,7 +578,7 @@ private:
         // in each pair one is flipped, at random which: the two halves balance.
         int byLength[kLines] {};
         for (int k = 0; k < nLines; ++k) byLength[k] = k;
-        std::sort (byLength, byLength + nLines, [this] (int a, int b) { return lenTarget[a] < lenTarget[b]; });
+        std::sort (byLength, byLength + nLines, [&pl] (int a, int b) { return pl.len[a] < pl.len[b]; });
         float flip[kLines] {};
         for (int k = 0; k + 1 < nLines; k += 2)
         {
@@ -410,15 +587,16 @@ private:
         }
         for (int k = 0; k < nLines; ++k)
         {
-            bL[k] = rng.sign() * lineScale;
-            bR[k] = rng.sign() * lineScale;
+            pl.bL[k] = rng.sign() * lineScale;
+            pl.bR[k] = rng.sign() * lineScale;
             const float s = rng.sign();
-            cL[k] = s * lineScale;
-            cR[k] = s * lineScale * flip[k];
+            pl.cL[k] = s * lineScale;
+            pl.cR[k] = s * lineScale * flip[k];
         }
 
         // early reflections: times drawn with a density growing as t^2 (as a room's image sources do), from
-        // the first wall bounce t0 to t1; amplitude falls as 1/t with a random spread; random signs (velvet)
+        // the first wall bounce t0 to t1; amplitude falls as 1/t with a random spread; random signs (velvet).
+        // Their times count from the pre-delay.
         const float t0 = (2.5f + 3.0f * scale) * 0.001f, t1 = (25.0f + (design.erEndMs - 25.0f) * scale) * 0.001f;
         for (int c = 0; c < 2; ++c)
         {
@@ -432,79 +610,305 @@ private:
             float e = 0;
             for (int t = 0; t < nTaps; ++t)
             {
-                Tap& tp = taps[c][t];
-                tp.delay = preSamples + std::max (1, (int) std::lround (tt[t] * fs));
+                Tap& tp = pl.taps[c][t];
+                tp.delay = std::max (1, (int) std::lround (tt[t] * fs));
                 tp.gain = rng.sign() * std::pow (t0 / tt[t], 0.9f) * (0.6f + 0.4f * rng.uni());
                 tp.side = (uint8_t) (rng.uni() < 0.7f ? c : 1 - c);
                 tp.group = (uint8_t) (4 * t < nTaps ? 0 : 8 * t < 5 * nTaps ? 1 : 2);   // (a quarter, 3/8, 3/8)
                 e += tp.gain * tp.gain;
             }
             const float norm = 1.0f / std::sqrt (std::max (e, 1e-9f));
-            for (int t = 0; t < nTaps; ++t) taps[c][t].gain *= norm;
+            for (int t = 0; t < nTaps; ++t) pl.taps[c][t].gain *= norm;
         }
         // the rotations' rates and starting phases
         for (int q = 0; q < nLines / 2; ++q)
         {
-            rate[q] = design.motionMinHz + (design.motionMaxHz - design.motionMinHz) * rng.uni();
-            phase[q] = 6.2831853f * rng.uni();
+            pl.rate[q] = design.motionMinHz + (design.motionMaxHz - design.motionMinHz) * rng.uni();
+            pl.phase[q] = 6.2831853f * rng.uni();
         }
         static constexpr float kApMs[2][kGroups] = { { 1.1f, 2.3f, 3.7f }, { 1.3f, 2.7f, 4.1f } };
         for (int c = 0; c < 2; ++c)
             for (int g = 0; g < kGroups; ++g)
-                ap[c][g].len = std::max (1, (int) std::lround (kApMs[c][g] * 0.001f * fs * (0.7f + 0.3f * scale)));
-        turn();
+                pl.apLen[c][g] = std::max (1, (int) std::lround (kApMs[c][g] * 0.001f * fs * (0.7f + 0.3f * scale)));
+    }
+
+    // a network from the plan: all of it (a new room), or only the lengths it should glide to (a new SIZE)
+    void planToNet (Net& n, uint32_t seed, bool whole)
+    {
+        for (int k = 0; k < nLines; ++k) n.lenTarget[k] = plan.len[k];
+        if (! whole) { n.gliding = true; return; }
+        n.seed = seed;
+        for (int k = 0; k < nLines; ++k)
+        {
+            n.lenNow[k] = plan.len[k];
+            n.bL[k] = plan.bL[k]; n.bR[k] = plan.bR[k]; n.cL[k] = plan.cL[k]; n.cR[k] = plan.cR[k];
+            for (auto& s : n.att[k]) s.clear();
+        }
+        for (int q = 0; q < nLines / 2; ++q) { n.rate[q] = plan.rate[q]; n.phase[q] = plan.phase[q]; }
+        n.gliding = false;
+    }
+
+    void planToEarly (Early& e)
+    {
+        for (int c = 0; c < 2; ++c)
+        {
+            for (int t = 0; t < nTaps; ++t) e.taps[c][t] = plan.taps[c][t];
+            for (int g = 0; g < kGroups; ++g) e.ap[c][g].len = plan.apLen[c][g];
+        }
+        e.pre = (int) std::lround (p.predelay * 0.001f * fs);
+        e.seed = p.seed; e.size = p.size; e.predelay = p.predelay;
+    }
+
+    static void clearEarly (Early& e)
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int g = 0; g < kGroups; ++g) { e.ap[c][g].d.clear(); e.lp[c][g] = 0; }
+    }
+
+    // once a block, before the samples: start what the knobs asked for and could not do in setParams
+    // (setParams touches no buffer: a host may call it before prepare)
+    void update()
+    {
+        // a network that has rung out is cleared again, a few lines a block
+        for (auto& n : net)
+            if (! n.on && n.cleared < nLines)
+                for (int i = 0; i < 4 && n.cleared < nLines; ++i) n.line[n.cleared++].clear();
+
+        // ROOM: a new network beside the old (one at a time: the next waits until the old has rung out)
+        if (p.seed != net[cur].seed && ! net[1 - cur].on)
+        {
+            Net& o = net[cur];
+            Net& n = net[1 - cur];
+            while (n.cleared < nLines) n.line[n.cleared++].clear();
+            makePlan (p.seed, p.size);
+            planToNet (n, p.seed, true);
+            coefs (n, false);
+            turn (n, false);
+            n.on = true; n.in = 0; n.inTarget = 1; n.fadeLeft = 0;
+            o.inTarget = 0;
+            o.fadeLen = o.fadeLeft = std::max (1, (int) (std::clamp (0.5f * p.decay, 0.3f, 1.5f) * fs));
+            cur = 1 - cur;
+            sizeDirty = false;      // (the new room has the latest size; the old one is on its way out)
+        }
+        // SIZE: the lines glide to their new lengths
+        if (sizeDirty)
+        {
+            makePlan (net[cur].seed, p.size);
+            planToNet (net[cur], net[cur].seed, false);
+            sizeDirty = false;
+        }
+        // SIZE, PRE-DELAY, ROOM: the reflections crossfade to the new pattern
+        Early& e = es[ec];
+        if (! fading && (e.seed != p.seed || differs (e.size, p.size) || differs (e.predelay, p.predelay)))
+        {
+            Early& f = es[1 - ec];
+            makePlan (p.seed, p.size);
+            planToEarly (f);
+            clearEarly (f);
+            fading = true; earlyX = -kWarm;      // (the new set runs unheard first, its allpasses filling)
+        }
+    }
+
+    float lateTarget() const { return design.lateLevel / std::sqrt (std::max (0.2f, std::exp (tTarget[1]))); }
+
+    // one sample of the wet
+    void wet (float xL, float xR, float& wL, float& wR)
+    {
+        using namespace detail;
+        pre[0].push (xL); pre[1].push (xR);
+        erGain += kGain * (erGainT - erGain);
+        apG += kGain * (apGT - apG);
+        for (int g = 0; g < kGroups; ++g) lpA[g] += kGain * (lpAT[g] - lpA[g]);
+
+        // every 16 samples: MOTION's angles, and the losses while the decay times or the lengths move
+        if ((tick & 15) == 0)
+        {
+            motionNow += kMotion * (motionT - motionNow);
+            if (decayMoving)
+            {
+                bool still = true;
+                for (int i = 0; i < 4; ++i)
+                {
+                    tNow[i] += kDecay * (tTarget[i] - tNow[i]);
+                    if (std::fabs (tTarget[i] - tNow[i]) < 1e-4f) tNow[i] = tTarget[i];
+                    else still = false;
+                }
+                if (still) decayMoving = false;
+            }
+            for (auto& n : net)
+            {
+                if (! n.on) continue;
+                bool wasGliding = n.gliding;
+                if (n.gliding)
+                {
+                    float far = 0;
+                    for (int k = 0; k < nLines; ++k) far = std::max (far, std::fabs (n.lenTarget[k] - n.lenNow[k]));
+                    if (far < 0.01f) { for (int k = 0; k < nLines; ++k) n.lenNow[k] = n.lenTarget[k]; n.gliding = false; }
+                }
+                if (decayMoving || wasGliding || tNowChanged) coefs (n, true);
+                turn (n, true);
+            }
+            tNowChanged = decayMoving;
+        }
+        ++tick;
+        const float lateT = design.lateLevel / std::sqrt (std::max (0.2f, std::exp (tNow[1])));
+        lateNow += kLate * (lateT - lateNow);
+
+        // early: each output side's taps, in three groups, each darker and more smeared than the last; while
+        // a crossfade runs, the old pattern and the new
+        float er[2] = { 0, 0 }, d[2] = { 0, 0 };
+        if (! fading)
+        {
+            early (es[ec], 1.0f, er);
+            d[0] = pre[0].at (es[ec].pre); d[1] = pre[1].at (es[ec].pre);
+        }
+        else
+        {
+            earlyX += earlyStep;
+            const float gNew = rise (earlyX), gOld = 1.0f - gNew;
+            Early& o = es[ec];
+            Early& n = es[1 - ec];
+            early (o, gOld, er);
+            early (n, gNew, er);
+            for (int c = 0; c < 2; ++c) d[c] = gOld * pre[c].at (o.pre) + gNew * pre[c].at (n.pre);
+            if (earlyX >= 1.0f) { ec = 1 - ec; fading = false; }
+        }
+
+        // late: each network running (two while a ROOM change hands over)
+        const float uL = design.erToLate * er[0] + design.directToLate * d[0];
+        const float uR = design.erToLate * er[1] + design.directToLate * d[1];
+        float lateL = 0, lateR = 0;
+        for (auto& n : net)
+            if (n.on) late (n, uL, uR, lateL, lateR);
+        kDenormal = -kDenormal;
+
+        wL = erGain * er[0] + lateNow * lateL;
+        wR = erGain * er[1] + lateNow * lateR;
+        colour.process (wL, wR);
+    }
+
+    void early (Early& e, float weight, float* er)
+    {
+        for (int c = 0; c < 2; ++c)
+        {
+            float gsum[kGroups] = { 0, 0, 0 };
+            for (int t = 0; t < nTaps; ++t)
+            {
+                const Tap& tp = e.taps[c][t];
+                gsum[tp.group] += tp.gain * pre[tp.side].at (e.pre + tp.delay);
+            }
+            for (int g = 0; g < kGroups; ++g)
+            {
+                e.lp[c][g] += lpA[g] * (gsum[g] - e.lp[c][g]);
+                e.ap[c][g].g = apG;
+                er[c] += weight * e.ap[c][g].process (e.lp[c][g]);
+            }
+        }
+    }
+
+    // read every line, take what one pass loses, turn and mix, feed back with the input
+    void late (Net& n, float uL, float uR, float& outL, float& outR)
+    {
+        float o[kLines], v[kLines];
+        if (n.gliding)
+            for (int k = 0; k < nLines; ++k) n.lenNow[k] += kGlide * (n.lenTarget[k] - n.lenNow[k]);
+        if (n.rampLeft > 0)
+        {
+            for (int k = 0; k < nLines; ++k)
+            {
+                const float* st = n.step[k];
+                for (int i = 0; i < 3; ++i) { n.att[k][i].b0 += st[3 * i]; n.att[k][i].b1 += st[3 * i + 1]; n.att[k][i].a1 += st[3 * i + 2]; }
+                n.gMid[k] += st[9];
+            }
+            --n.rampLeft;
+        }
+        for (int k = 0; k < nLines; ++k)
+        {
+            float r = n.line[k].atFrac (n.lenNow[k] - 1.0f);
+            for (auto& s : n.att[k]) r = s.process (r);
+            o[k] = r * n.gMid[k];
+            v[k] = o[k];
+        }
+        const int h = nLines / 2;
+        for (int q = 0; q < h; ++q)                                              // MOTION: Givens rotations
+        {
+            const float a = v[q], b = v[q + h];
+            v[q] = n.rc[q] * a - n.rs[q] * b;
+            v[q + h] = n.rs[q] * a + n.rc[q] * b;
+        }
+        detail::hadamard (v, nLines, lineScale);
+        if (n.in < n.inTarget) n.in = std::min (n.inTarget, n.in + inStep);
+        else if (n.in > n.inTarget) n.in = std::max (n.inTarget, n.in - inStep);
+        const float share = detail::rise (n.in), iL = share * uL, iR = share * uR;
+        float sL = 0, sR = 0;
+        for (int k = 0; k < nLines; ++k)
+        {
+            n.line[k].push (v[k] + n.bL[k] * iL + n.bR[k] * iR + kDenormal);
+            sL += n.cL[k] * o[k];
+            sR += n.cR[k] * o[k];
+        }
+        float g = 1.0f;
+        if (n.fadeLeft > 0)                                                      // ringing out
+        {
+            g = 1.0f - detail::rise (1.0f - (float) n.fadeLeft / (float) n.fadeLen);
+            if (--n.fadeLeft == 0) { n.on = false; n.cleared = 0; }
+        }
+        outL += g * sL; outR += g * sR;
     }
 
     // Jot and Chaigne's rule: each line's loss in proportion to its length, so every mode decays at the rate
-    // its frequency should, whichever lines it lives in (no mode outlasting the rest: no ringing)
-    void setDecay()
+    // its frequency should, whichever lines it lives in (no mode outlasting the rest: no ringing). From the
+    // decay times as they now stand (gliding) and the lengths as they now stand (gliding).
+    // ramp: reach them over the next 16 samples, a little each sample (the next 16-sample step takes over then)
+    void coefs (Net& n, bool ramp)
     {
-        float tLow, tMid, tHigh, tAir;
-        decayTimes (tLow, tMid, tHigh, tAir);
+        const float tLow = std::exp (tNow[0]), tMid = std::exp (tNow[1]), tHigh = std::exp (tNow[2]), tAir = std::exp (tNow[3]);
+        constexpr float kDbToLn = 0.1151292546f;                                 // ln(10) / 20
+        detail::FirstOrder a[3];
         for (int k = 0; k < nLines; ++k)
         {
-            const float d = lenTarget[k] / fs;                                   // seconds a pass
+            const float d = n.lenNow[k] / fs;                                    // seconds a pass
             const float dbLow = -60.0f * d / tLow, dbMid = -60.0f * d / tMid;
             const float dbHigh = -60.0f * d / tHigh, dbAir = -60.0f * d / tAir;
-            att[k][0].lowShelf (std::pow (10.0f, (dbLow - dbMid) / 20.0f), kLowHz, fs);
-            att[k][1].highShelf (std::pow (10.0f, (dbHigh - dbMid) / 20.0f), kHighHz, fs);
-            att[k][2].highShelf (std::pow (10.0f, (dbAir - dbHigh) / 20.0f), kAirHz, fs);
+            a[0].lowShelfK (std::exp ((dbLow - dbMid) * kDbToLn), kLowK);
+            a[1].highShelfK (std::exp ((dbHigh - dbMid) * kDbToLn), kHighK);
+            a[2].highShelfK (std::exp ((dbAir - dbHigh) * kDbToLn), kAirK);
             // first-order shelves are gentle: the 2 kHz one still takes a little at 707 Hz (the mids' centre),
             // and DECAY came out ~8% short. The mid gain makes up for what the shelves take there, exactly
-            float atMid = 1;
-            for (const auto& s : att[k]) atMid *= s.magnitude (kMidHz, fs);
-            gMid[k] = std::min (0.9999f, std::pow (10.0f, dbMid / 20.0f) / atMid);
+            const float atMid = a[0].magnitudeAt (midC, midS) * a[1].magnitudeAt (midC, midS) * a[2].magnitudeAt (midC, midS);
+            const float g = std::min (0.9999f, std::exp (dbMid * kDbToLn) / atMid);
+            auto& at = n.att[k];
+            if (! ramp)
+            {
+                for (int i = 0; i < 3; ++i) { at[i].b0 = a[i].b0; at[i].b1 = a[i].b1; at[i].a1 = a[i].a1; }
+                n.gMid[k] = g;
+                continue;
+            }
+            float* st = n.step[k];
+            for (int i = 0; i < 3; ++i)
+            {
+                st[3 * i] = (a[i].b0 - at[i].b0) * (1.0f / 16.0f);
+                st[3 * i + 1] = (a[i].b1 - at[i].b1) * (1.0f / 16.0f);
+                st[3 * i + 2] = (a[i].a1 - at[i].a1) * (1.0f / 16.0f);
+            }
+            st[9] = (g - n.gMid[k]) * (1.0f / 16.0f);
         }
-        // the tail's level: about the same energy for any decay (MIX sets how much)
-        lateGain = design.lateLevel / std::sqrt (std::max (0.2f, p.decay));
+        n.rampLeft = ramp ? 16 : 0;
     }
 
-    void setColour()
+    // MOTION: the angles (each a rotation: the mixing stays lossless); advance: every 16 samples
+    void turn (Net& n, bool advance)
     {
-        const float w = p.warmth;
-        const float hz[kGroups] = { 12000.0f * (1 - 0.5f * w), 6500.0f * (1 - 0.5f * w), 3500.0f * (1 - 0.5f * w) };
-        for (int g = 0; g < kGroups; ++g)
-            lpA[g] = 1.0f - std::exp (-6.2831853f * std::min (hz[g], 0.45f * fs) / fs);
-        for (int c = 0; c < 2; ++c)
-            for (int g = 0; g < kGroups; ++g) ap[c][g].g = 0.7f * p.diffusion;
-        erGain = design.earlyLevel * p.early;
-        const float t = (p.tone - 0.5f) * 2.0f;                                  // -1 .. 1: up to 6 dB of tilt
-        for (int c = 0; c < 2; ++c)
-        {
-            toneF[c][0].lowShelf (std::pow (10.0f, -3.0f * t / 20.0f), 250.0f, fs);
-            toneF[c][1].highShelf (std::pow (10.0f, 6.0f * t / 20.0f), 2500.0f, fs);
-        }
-    }
-
-    void turn()   // MOTION: the angles, every 16 samples (each a rotation: the mixing stays lossless)
-    {
-        const float dt = 16.0f / fs, amount = design.motionDepth * p.motion;
+        const float dt = 16.0f / fs, amount = design.motionDepth * motionNow;
         for (int q = 0; q < nLines / 2; ++q)
         {
-            phase[q] += 6.2831853f * rate[q] * dt;
-            if (phase[q] > 6.2831853f) phase[q] -= 6.2831853f;
-            const float a = amount * std::sin (phase[q]);
-            rc[q] = std::cos (a); rs[q] = std::sin (a);
+            if (advance)
+            {
+                n.phase[q] += 6.2831853f * n.rate[q] * dt;
+                if (n.phase[q] > 6.2831853f) n.phase[q] -= 6.2831853f;
+            }
+            const float a = amount * std::sin (n.phase[q]);
+            n.rc[q] = std::cos (a); n.rs[q] = std::sin (a);
         }
     }
 
@@ -513,20 +917,26 @@ private:
     float fs = 48000;
     Design design;
     Params p;
-    bool built = false;
+    bool prepared = false, sizeDirty = false;
     int nLines = 64, nTaps = 96;
     float lineScale = 0.125f;
-    detail::Delay line[kLines];
-    float lenTarget[kLines] {}, lenNow[kLines] {}, gMid[kLines] {}, bL[kLines] {}, bR[kLines] {}, cL[kLines] {}, cR[kLines] {};
-    detail::FirstOrder att[kLines][3];
+    Net net[2];
+    int cur = 0;
     detail::Delay pre[2];
-    int preSamples = 0;
-    Tap taps[2][kTaps];
-    detail::Allpass ap[2][kGroups];
-    float lp[2][kGroups] {}, lpA[kGroups] {};
-    detail::FirstOrder toneF[2][2];
-    float rate[kLines / 2] {}, phase[kLines / 2] {}, rc[kLines / 2] {}, rs[kLines / 2] {};
-    float erGain = 0.35f, lateGain = 3.0f, mixNow = 0, mixTarget = 0.3f, kDenormal = 1e-20f;
+    Early es[2];
+    int ec = 0;
+    bool fading = false;
+    static constexpr float kWarm = 0.2f;   // (of the 40 ms crossfade: 8 ms, longer than the longest allpass)
+    float earlyX = 0, earlyStep = 0.001f;
+    Plan plan;
+    Colour colour;
+    float kLowK = 0, kHighK = 0, kAirK = 0, midC = 1, midS = 0;
+    float kGain = 0.001f, kDecay = 0.01f, kMotion = 0.01f, kLate = 0.01f, kGlide = 0.0002f, inStep = 0.001f;
+    float tTarget[4] {}, tNow[4] {};
+    bool decayMoving = false, tNowChanged = false;
+    float lpA[kGroups] {}, lpAT[kGroups] {}, apG = 0, apGT = 0, erGain = 0.35f, erGainT = 0.35f;
+    float motionNow = 0, motionT = 0, lateNow = 3.0f;
+    float mixNow = 0, mixTarget = 0.3f, kDenormal = 1e-20f;
     uint32_t tick = 0;
 };
 

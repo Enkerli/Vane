@@ -195,4 +195,37 @@ inline double correlation (const std::vector<float>& a, const std::vector<float>
     return aa > 0 && bb > 0 ? ab / std::sqrt (aa * bb) : 0.0;
 }
 
+// clicks: what a parameter change adds above 4 kHz. The signal through an RBJ high-pass at 4 kHz (run twice:
+// 24 dB an octave), its energy in 1 ms windows; the loudest window against the whole signal's mean energy per
+// window, in dB. A low tone through a reverb has almost nothing up there, so a step (a click, a zipper) stands
+// out by tens of dB. Compare a run whose knob moves against runs where it stays at either end.
+inline double clickPeakDb (const std::vector<float>& x, double fs, size_t from = 0)
+{
+    const double w0 = 2 * 3.14159265358979323846 * 4000.0 / fs, alpha = std::sin (w0) / (2 * 0.7071);
+    const double a0 = 1 + alpha, c = std::cos (w0);
+    const double b0 = (1 + c) / 2 / a0, b1 = -(1 + c) / a0, b2 = b0, a1 = -2 * c / a0, a2 = (1 - alpha) / a0;
+    std::vector<double> y (x.begin(), x.end());
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (auto& v : y)
+        {
+            const double o = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1; x1 = v; y2 = y1; y1 = o; v = o;
+        }
+    }
+    const size_t w = std::max ((size_t) 1, (size_t) (0.001 * fs));
+    double peak = 0, total = 0;
+    size_t windows = 0;
+    for (size_t s = from; s + w <= y.size(); s += w, ++windows)
+    {
+        double e = 0, t = 0;
+        for (size_t i = s; i < s + w; ++i) { e += y[i] * y[i]; t += (double) x[i] * x[i]; }
+        peak = std::max (peak, e);
+        total += t;
+    }
+    const double mean = windows ? total / (double) windows : 0.0;
+    return 10 * std::log10 (std::max (peak, 1e-30) / std::max (mean, 1e-30));
+}
+
 } // namespace cushion::analysis
