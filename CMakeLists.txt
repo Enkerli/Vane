@@ -83,13 +83,49 @@ endif()
 # install location on the build host.
 option(ENKERLI_INSTALL_PLUGINS "Copy built plugins into the user plug-in folders" ON)
 
+# ── Identity ──────────────────────────────────────────────────────────────────
+# Who the built plugin says it is. The defaults are Vane. A variant of Vane (a fork,
+# a build with extra reed models, a test build to keep beside the released one) sets
+# these to install as its own plugin next to Vane instead of replacing it: its own
+# name, its own AU/VST3 codes (JUCE derives the VST3 id from the manufacturer and
+# plugin codes), its own bundle and CLAP ids, and its own folder for presets and
+# settings. Plugin codes are four characters with at least one capital (Apple keeps
+# all-lowercase codes for itself). Sessions remember a plugin by these codes, so a
+# variant's sessions open in that variant only.
+#   cmake -DVANE_PRODUCT_NAME="Vane Nightly" -DVANE_PLUGIN_CODE=VAnn -DVANE_FX_PLUGIN_CODE=VAnf \
+#         -DVANE_BUNDLE_ID=com.example.VaneNightly ...
+set(VANE_PRODUCT_NAME    "Vane"                          CACHE STRING "Plugin and app name")
+set(VANE_PLUGIN_CODE     "VAne"                          CACHE STRING "AU subtype / plugin code (4 characters)")
+set(VANE_BUNDLE_ID       "com.enkerli.Vane"              CACHE STRING "Bundle id (also the CLAP id)")
+set(VANE_FX_PRODUCT_NAME "${VANE_PRODUCT_NAME} FX"       CACHE STRING "Name of the effect version")
+set(VANE_FX_PLUGIN_CODE  "VAfx"                          CACHE STRING "Plugin code of the effect version (4 characters)")
+set(VANE_FX_BUNDLE_ID    "${VANE_BUNDLE_ID}FX"           CACHE STRING "Bundle id of the effect version (also its CLAP id)")
+set(VANE_DATA_FOLDER     "${VANE_PRODUCT_NAME}"          CACHE STRING
+    "Folder for presets, profiles and settings (in the user's application data and Music folders)")
+set(VANE_ICON_DIR        "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon" CACHE PATH
+    "Folder with the icon PNGs: vane-1024.png and vane-128.png")
+foreach(_vane_code VANE_PLUGIN_CODE VANE_FX_PLUGIN_CODE)
+    string(LENGTH "${${_vane_code}}" _vane_len)
+    if(NOT _vane_len EQUAL 4)
+        message(FATAL_ERROR "${_vane_code} must be 4 characters (got \"${${_vane_code}}\")")
+    endif()
+endforeach()
+if(VANE_PLUGIN_CODE STREQUAL VANE_FX_PLUGIN_CODE)
+    message(FATAL_ERROR "VANE_PLUGIN_CODE and VANE_FX_PLUGIN_CODE must differ")
+endif()
+if(NOT VANE_PRODUCT_NAME STREQUAL "Vane")
+    message(STATUS "Identity: ${VANE_PRODUCT_NAME} (${VANE_PLUGIN_CODE}, ${VANE_BUNDLE_ID}), "
+                   "${VANE_FX_PRODUCT_NAME} (${VANE_FX_PLUGIN_CODE}, ${VANE_FX_BUNDLE_ID}), "
+                   "data folder ${VANE_DATA_FOLDER}")
+endif()
+
 set(PLUGIN_BASE_PROPS
     COMPANY_NAME                "Enkerli"
     COMPANY_WEBSITE             "https://enkerli.com"
-    BUNDLE_ID                   "com.enkerli.Vane"
+    BUNDLE_ID                   "${VANE_BUNDLE_ID}"
     PLUGIN_MANUFACTURER_CODE    Enke
-    PLUGIN_CODE                 VAne
-    PRODUCT_NAME                "Vane"
+    PLUGIN_CODE                 ${VANE_PLUGIN_CODE}
+    PRODUCT_NAME                "${VANE_PRODUCT_NAME}"
     DESCRIPTION                 "MPE synthesizer - responds to input, shapes sound"
     IS_SYNTH                    TRUE
     NEEDS_MIDI_INPUT            TRUE
@@ -98,11 +134,11 @@ set(PLUGIN_BASE_PROPS
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     # The Voice input (docs/voice-input.md): Standalone reads the microphone.
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT  "Vane follows your voice (its vowels and consonants) when the voice input is on."
+    MICROPHONE_PERMISSION_TEXT  "${VANE_PRODUCT_NAME} follows your voice (its vowels and consonants) when the voice input is on."
     # App / plugin icon (Standalone .app, AUv3, installer).  JUCE generates the
     # platform icon sets (.icns / .ico) from these two PNGs.
-    ICON_BIG                    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon/vane-1024.png"
-    ICON_SMALL                  "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon/vane-128.png"
+    ICON_BIG                    "${VANE_ICON_DIR}/vane-1024.png"
+    ICON_SMALL                  "${VANE_ICON_DIR}/vane-128.png"
     # COPY_PLUGIN_AFTER_BUILD is set per-platform below — it must be FALSE for
     # iOS cross-compiles (there is no plugin install location on the build host),
     # and follows ENKERLI_INSTALL_PLUGINS on the desktop platforms.
@@ -123,11 +159,11 @@ endif()
 set(PLUGIN_FX_PROPS
     COMPANY_NAME                "Enkerli"
     COMPANY_WEBSITE             "https://enkerli.com"
-    BUNDLE_ID                   "com.enkerli.VaneFX"
+    BUNDLE_ID                   "${VANE_FX_BUNDLE_ID}"
     PLUGIN_MANUFACTURER_CODE    Enke
-    PLUGIN_CODE                 VAfx
-    PRODUCT_NAME                "Vane FX"
-    DESCRIPTION                 "Vane as an effect - a voice or signal on the input plays the synthesizer"
+    PLUGIN_CODE                 ${VANE_FX_PLUGIN_CODE}
+    PRODUCT_NAME                "${VANE_FX_PRODUCT_NAME}"
+    DESCRIPTION                 "${VANE_PRODUCT_NAME} as an effect - a voice or signal on the input plays the synthesizer"
     IS_SYNTH                    FALSE
     NEEDS_MIDI_INPUT            TRUE
     NEEDS_MIDI_OUTPUT           TRUE    # Voice MIDI Out: notes and expression from a voice on the input
@@ -135,9 +171,9 @@ set(PLUGIN_FX_PROPS
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     VST3_CATEGORIES             Fx Instrument
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT  "Vane FX follows the sound on its input (a voice, its vowels and consonants)."
-    ICON_BIG                    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon/vane-1024.png"
-    ICON_SMALL                  "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon/vane-128.png"
+    MICROPHONE_PERMISSION_TEXT  "${VANE_FX_PRODUCT_NAME} follows the sound on its input (a voice, its vowels and consonants)."
+    ICON_BIG                    "${VANE_ICON_DIR}/vane-1024.png"
+    ICON_SMALL                  "${VANE_ICON_DIR}/vane-128.png"
 )
 set(VANE_PLUGIN_TARGETS Vane)
 # Applies one target_* command to every plugin target (Vane, and Vane FX when built).
@@ -306,11 +342,11 @@ if(NOT IS_IOS)
         endif()
     endif()
     clap_juce_extensions_plugin(TARGET Vane
-        CLAP_ID       "com.enkerli.Vane"
+        CLAP_ID       "${VANE_BUNDLE_ID}"
         CLAP_FEATURES instrument synthesizer)
     if(VANE_BUILD_FX)
         clap_juce_extensions_plugin(TARGET VaneFX
-            CLAP_ID       "com.enkerli.VaneFX"
+            CLAP_ID       "${VANE_FX_BUNDLE_ID}"
             CLAP_FEATURES audio-effect instrument)
     endif()
 endif()
@@ -743,6 +779,13 @@ if(VANE_EXTRA_MODELS_DIR)
         target_link_libraries(VaneSelfTest PRIVATE vane_extra_models_tests)
     endif()
 endif()
+
+# The data folder (Identity above) for every target that reads or writes presets and settings.
+foreach(_t ${VANE_PLUGIN_TARGETS} VaneRenderProbe VanePerfRender VanePresetGen VanePresetExport VaneSelfTest)
+    if(TARGET ${_t})
+        target_compile_definitions(${_t} PRIVATE VANE_DATA_FOLDER="${VANE_DATA_FOLDER}")
+    endif()
+endforeach()
 
 # ── Cushion, the section reverb, built with Vane ──────────────────────────────
 # Cushion is its own plugin (an audio effect with its own panel: Cushion/README.md). On macOS it is built here

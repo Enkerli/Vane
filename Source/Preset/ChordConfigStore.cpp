@@ -1,4 +1,5 @@
 #include "ChordConfigStore.h"
+#include "VaneIdentity.h"
 
 // Bump when factory() changes so existing libraries additively pick up new
 // shapes exactly once (see load()).  0 = pre-versioned files (original 4 shapes).
@@ -7,7 +8,7 @@ static constexpr int kFactoryVersion = 2;
 juce::File ChordConfigStore::defaultFile()
 {
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-               .getChildFile ("Vane")
+               .getChildFile (VANE_DATA_FOLDER)
                .getChildFile ("ChordConfigs.json");
 }
 

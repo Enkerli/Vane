@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "VaneIdentity.h"
 #include <chrono>
 #include "PluginEditor.h"
 #if !VANE_HEADLESS
@@ -599,7 +600,7 @@ bool VaneProcessor::loadWavetable (const juce::File& file)
 static juce::File wavetableLibraryDir()
 {
     auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                 .getChildFile ("Vane").getChildFile ("Wavetables");
+                 .getChildFile (VANE_DATA_FOLDER).getChildFile ("Wavetables");
     if (! d.exists()) d.createDirectory();
     return d;
 }

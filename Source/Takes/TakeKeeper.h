@@ -1,4 +1,5 @@
 #pragma once
+#include "VaneIdentity.h"
 // The take keeper: Vane remembers the last two minutes of what it heard (MIDI, as it arrived after anything
 // in front of it such as Flue) and what it played (its audio output), so a phrase can be kept after it was
 // played. Keep writes a take: the MIDI, the audio and the settings that made it.
@@ -163,7 +164,7 @@ public:
        #if JUCE_IOS
         return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Takes");
        #else
-        return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Vane").getChildFile ("Takes");
+        return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile (VANE_DATA_FOLDER).getChildFile ("Takes");
        #endif
     }
 
