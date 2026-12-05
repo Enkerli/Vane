@@ -2,7 +2,7 @@
 # CUSHION_PLUGIN is on). JUCE is found the way Vane finds it: -DJUCE_PATH=..., else $JUCE_PATH, else a JUCE
 # next to this repository (../../JUCE), else the macOS install, else fetched (8.0.13, as Vane's CI uses).
 #
-# Formats: AU and VST3 on macOS, AUv3 on iPadOS, VST3 and LV2 on Linux, VST3 on Windows. No standalone app,
+# Formats: AU, VST3 and CLAP on macOS, AUv3 on iPadOS, VST3, LV2 and CLAP on Linux, VST3 and CLAP on Windows. No standalone app,
 # except on iPadOS, where an AUv3 has to live inside an app: JUCE builds that app as the Standalone (it also runs
 # Cushion on the microphone's input, which is why it asks for the microphone).
 
@@ -79,6 +79,33 @@ target_link_libraries(Cushion
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# ── CLAP (macOS / Linux / Windows) via clap-juce-extensions ──────────────────
+# Adds a Cushion_CLAP target, installed like the others when ENKERLI_INSTALL_PLUGINS is on. Built inside Vane, Vane's
+# own CLAP block has already added clap-juce-extensions; built on its own (cmake -S Cushion), it is found the same
+# way: $CLAP_JUCE_PATH, a checkout next to this repository, else fetched. CLAP is not an iOS format.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    if(NOT TARGET clap_juce_extensions)
+        set(CLAP_JUCE_PATH "" CACHE PATH "Path to clap-juce-extensions")
+        foreach(_c "${CLAP_JUCE_PATH}" "$ENV{CLAP_JUCE_PATH}" "${CMAKE_CURRENT_SOURCE_DIR}/../../clap-juce-extensions")
+            if(_c AND EXISTS "${_c}/CMakeLists.txt")
+                add_subdirectory("${_c}" "${CMAKE_BINARY_DIR}/clap-juce-extensions")
+                break()
+            endif()
+        endforeach()
+        if(NOT TARGET clap_juce_extensions)
+            message(STATUS "clap-juce-extensions not found locally — fetching free-audio/clap-juce-extensions")
+            include(FetchContent)
+            FetchContent_Declare(clap-juce-extensions
+                GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+                GIT_TAG main)   # not GIT_SHALLOW: it carries the CLAP SDK as submodules
+            FetchContent_MakeAvailable(clap-juce-extensions)
+        endif()
+    endif()
+    clap_juce_extensions_plugin(TARGET Cushion
+        CLAP_ID       "com.enkerli.Cushion"
+        CLAP_FEATURES audio-effect reverb stereo)
+endif()
 
 # The desktop tools (no command line on iPadOS; not part of Vane's build either)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR NOT PROJECT_IS_TOP_LEVEL)
