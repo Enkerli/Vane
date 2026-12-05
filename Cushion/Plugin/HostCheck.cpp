@@ -156,7 +156,8 @@ int main (int argc, char** argv)
         };
         mix->setValueNotifyingHost (0.5f);
         engine->setValueNotifyingHost (ir);
-        render (*p, fs, 2.0, 2, [] (int) { return 0.0f; });          // (the IR rendered and installed)
+        // (the IR is rendered on the plugin's own thread: give it time in the real world, not only in samples)
+        for (int i = 0; i < 100; ++i) { render (*p, fs, 0.05, 2, [] (int) { return 0.0f; }); juce::Thread::sleep (40); }
         mix->setValueNotifyingHost (1.0f);
         render (*p, fs, 0.5, 2, [] (int) { return 0.0f; });
         auto hi = render (*p, fs, 3.0, 2, [] (int i) { return i == 0 ? 1.0f : 0.0f; });
