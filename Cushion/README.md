@@ -126,9 +126,10 @@ CI (`.github/workflows/cushion.yml`) does the following:
 - runs the tests and the measurements;
 - builds the Linux plugin;
 - runs the host check on its VST3 and LV2 (the VST3's panel included);
-- uploads a snapshot of the panel.
-
-macOS has not been built yet.
+- uploads a snapshot of the panel;
+- builds the AU and the VST3 on macOS, checks them with `auval` and the host check, and uploads them
+  (`cushion-macos`);
+- builds the AUv3 for iPadOS, unsigned.
 
 ## Listening to the impulse responses
 
