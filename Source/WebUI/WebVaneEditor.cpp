@@ -175,6 +175,10 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
             { return WebVaneEditor::provideResource (path); },
             WebBrowserComponent::getResourceProviderRoot())
         .withUserScript (buildStampScript())
+       #if defined(VANE_FX) && VANE_FX
+        // Tells the page it is Vane FX: Played by then says "audio in" (music-suite apps/vane, isFx()).
+        .withUserScript ("window.__VANE_FX__ = true;")
+       #endif
        #if VANE_EXTRA_PANEL
         .withUserScript (juce::String::fromUTF8 (ExtraPanel::panel_js, ExtraPanel::panel_jsSize))   // the extra reed models' panel
        #endif

@@ -128,7 +128,11 @@ Three ways in, the first two new on 2026-11-15:
 - **Vane FX**, the same plugin built as an effect (AU music effect, VST3 "Fx|Instrument", CLAP audio effect;
   macOS; on iOS an AUv3 inside its own "Vane FX" app; `-DVANE_BUILD_FX=OFF` to skip it). Its stereo input is on: insert it on an audio track that
   carries the voice or signal, and send it MIDI from another track. This works wherever an effect can receive
-  MIDI. Presets and parameters are Vane's.
+  MIDI. Presets and parameters are Vane's. Its panel says so: Design › Played by shows **Audio in**, whether
+  anything is heard on the input, and, while every Voice control is off (as in a new Sound), a **Follow the
+  input** button that turns on Voice Tongue, Breath Follow (1) and Vowel (0.6). Before 2026-12-05 the panel
+  did not know it was Vane FX: Played by showed Breath, and the input changed nothing until a Voice control
+  was turned on by hand.
 - **Vane, the instrument, with a side chain.** The Voice input is now an aux bus in VST3 (where hosts look for a
   side chain) and an optional input in AU and CLAP: choose the source in the host's side-chain menu.
 - **Standalone**: the input device, unmuted in its options.

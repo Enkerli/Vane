@@ -16,6 +16,17 @@ lows don't boom, and no single resonance rings out. A cushion for the sound, the
 **It has not been judged by ear yet.** The measures say the tail is smooth, decays on target and leaves a tuned note
 alone. Whether it sounds like the room is the next question (DESIGN.md, "Listening").
 
+## Getting it
+
+Cushion is its own plugin, not part of Vane or Vane FX: in a host it is **Cushion** (Enkerli), an audio effect
+listed with the reverbs. Insert it on a track or a bus and its panel opens; there is nothing to switch on first.
+
+- **Built with Vane** (macOS): Vane's own build makes it too (`cmake --build build-mac --target Cushion_AU
+  Cushion_VST3`, or no target for everything) and copies it beside Vane's plug-ins.
+- **On its own**: the commands under "Build" below.
+- **From CI**: the `cushion` workflow's `cushion-macos` download (AU and VST3, not notarized: clear the
+  quarantine flag with `xattr -dr com.apple.quarantine` on each bundle).
+
 ## The panel
 
 ![Cushion's panel](docs/media/panel.png)

@@ -15,8 +15,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED YES)
 add_library(cushion_core INTERFACE)
 target_include_directories(cushion_core INTERFACE Source)
 
-# the tools and tests run on a desktop (on iPadOS only the plugin is built)
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+# the tools and tests run on a desktop (on iPadOS only the plugin is built; inside Vane's build, only the plugin too)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND PROJECT_IS_TOP_LEVEL)
     add_executable(cushion-measure cli/cushion_measure.cpp)
     target_link_libraries(cushion-measure PRIVATE cushion_core)
 

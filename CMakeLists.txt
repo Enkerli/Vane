@@ -743,3 +743,18 @@ if(VANE_EXTRA_MODELS_DIR)
         target_link_libraries(VaneSelfTest PRIVATE vane_extra_models_tests)
     endif()
 endif()
+
+# ── Cushion, the section reverb, built with Vane ──────────────────────────────
+# Cushion is its own plugin (an audio effect with its own panel: Cushion/README.md). On macOS it is built here
+# too, so the build that makes Vane and Vane FX also makes Cushion.component and Cushion.vst3 (and installs them
+# beside Vane's when ENKERLI_INSTALL_PLUGINS is on). Only the plugin: its tools and tests stay in Cushion's own
+# build (cmake -S Cushion). -DVANE_BUILD_CUSHION=OFF to skip it; ON elsewhere to try it there.
+if(IS_MACOS)
+    option(VANE_BUILD_CUSHION "Also build Cushion, the section reverb (its own plugin)" ON)
+else()
+    option(VANE_BUILD_CUSHION "Also build Cushion, the section reverb (its own plugin)" OFF)
+endif()
+if(VANE_BUILD_CUSHION AND NOT IS_IOS AND NOT VANE_LINUX_HEADLESS)
+    set(CUSHION_PLUGIN ON CACHE BOOL "" FORCE)
+    add_subdirectory(Cushion)
+endif()

@@ -141,7 +141,21 @@ cd Vane
 git clone --depth 1 --branch 8.0.6 https://github.com/juce-framework/JUCE.git JUCE
 cmake -S . -B build-mac          # configures AU · VST3 · Standalone (+ AUv3, MTS if present)
 cmake --build build-mac --target Vane_Standalone Vane_AU Vane_VST3
+cmake --build build-mac --target VaneFX_AU VaneFX_VST3           # Vane FX, the effect with an audio input
+cmake --build build-mac --target Cushion_AU Cushion_VST3         # Cushion, the section reverb
 ```
+
+`cmake --build build-mac` with no target builds all of them. Three plugins come out, each with its own name
+in the host's plug-in list:
+
+- **Vane**, the instrument (under instruments).
+- **Vane FX**, the same synthesizer as an effect: insert it on an audio track (a voice, a microphone) and send
+  it MIDI. In its panel, Design › Played by › **Audio in** says whether the input is heard; **Follow the input**
+  makes the input's loudness, consonants and vowels play the sound (they are all off in a new Sound).
+  [docs/voice-input.md](docs/voice-input.md) has the details.
+- **Cushion**, a reverb for a whole section, after Vane or anything else (under effects, reverb). Its panel is
+  all there is: insert it and the knobs are in front of you. [Cushion/README.md](Cushion/README.md).
+  `-DVANE_BUILD_CUSHION=OFF` leaves it out.
 
 A headless **render probe** (`Tools/RenderProbe`, excluded from the default build)
 instantiates the processor and measures the engine without a host — used to verify
