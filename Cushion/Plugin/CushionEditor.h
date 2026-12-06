@@ -45,6 +45,9 @@ public:
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float start, float end,
                            juce::Slider&) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
+    // the PRESET and ENGINE menus. On iPadOS they open inside the panel: a JUCE PopupMenu is otherwise a window of
+    // its own on the desktop, which an AUv3 (in AUM, say) does not have, so the menu never showed or took a tap.
+    juce::PopupMenu::Options getOptionsForComboBoxPopupMenu (juce::ComboBox&, juce::Label&) override;
 private:
     const Palette* p = &paper;
 };
