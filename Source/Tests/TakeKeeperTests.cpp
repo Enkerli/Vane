@@ -77,6 +77,33 @@ public:
         for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
         expectWithinAbsoluteError ((double) got.getProperty ("seconds", 0.0), 5.0, 0.02);
 
+        beginTest ("take.mid is written at the host's tempo, its times still those of take.wav");
+        {
+            vane::TakeKeeper t; t.prepare (sr); t.setTempo (132.0);
+            for (int b = 0; b < (int) (6.0 * sr) / block; ++b)
+            {
+                juce::MidiBuffer m;
+                if (b == (int) (2.0 * sr) / block) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+                if (b == (int) (4.0 * sr) / block) m.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+                t.addMidi (m);
+                for (int i = 0; i < block; ++i) { const float v = (b * block >= 2.0 * sr && b * block < 4.0 * sr) ? 0.3f : 0.0f; buf.setSample (0, i, v); buf.setSample (1, i, v); }
+                t.addAudio (buf.getReadPointer (0), buf.getReadPointer (1), block);
+            }
+            done = false; t.keep ({ 0.0, "Tempo", "" }, [&] (juce::var j) { got = j; done = true; });
+            for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            expectWithinAbsoluteError ((double) got.getProperty ("bpm", 0.0), 132.0, 0.001);
+            juce::MidiFile mf; juce::FileInputStream in (juce::File (got.getProperty ("path", "").toString()).getChildFile ("take.mid")); mf.readFrom (in);
+            double tempo = 0.0, on = -1.0, off = -1.0, onBeat = -1.0;
+            for (auto* e : *mf.getTrack (0)) if (e->message.isTempoMetaEvent()) tempo = 60.0 / e->message.getTempoSecondsPerQuarterNote();
+            for (auto* e : *mf.getTrack (0)) if (e->message.isNoteOn()) onBeat = e->message.getTimeStamp() / 960.0;
+            mf.convertTimestampTicksToSeconds();
+            for (auto* e : *mf.getTrack (0)) { if (e->message.isNoteOn()) on = e->message.getTimeStamp(); if (e->message.isNoteOff()) off = e->message.getTimeStamp(); }
+            expectWithinAbsoluteError (tempo, 132.0, 0.001);
+            expectWithinAbsoluteError (on, 0.3, 0.001);          // the take starts 0.3 s before the first note, as take.wav does
+            expectWithinAbsoluteError (off - on, 2.0, 0.001);
+            expectWithinAbsoluteError (onBeat, 0.3 * 132.0 / 60.0, 0.002);   // in beats at the project's tempo
+        }
+
         dir.deleteRecursively(); vane::TakeKeeper::folderOverride = juce::File();
     }
 };
