@@ -187,6 +187,10 @@ endmacro()
 # Override on the command line if needed: -DVANE_IOS_TEAM_ID=XXXXXXXXXX
 set(VANE_IOS_TEAM_ID "P8W7XXJN6C" CACHE STRING "Apple Developer Team ID for iOS signing")
 
+# Files shows an app's Documents folder only with both UIFileSharingEnabled (FILE_SHARING_ENABLED)
+# and LSSupportsOpeningDocumentsInPlace; JUCE has an option for the first only.
+set(VANE_IOS_FILES_PLIST "<plist><dict><key>LSSupportsOpeningDocumentsInPlace</key><true/></dict></plist>")
+
 if(IS_IOS)
     juce_add_plugin(Vane
         ${PLUGIN_BASE_PROPS}
@@ -194,6 +198,9 @@ if(IS_IOS)
         COPY_PLUGIN_AFTER_BUILD     FALSE       # cross-compiled — no local install path
         DEVELOPMENT_TEAM            "${VANE_IOS_TEAM_ID}"
         BACKGROUND_AUDIO_ENABLED    TRUE
+        # Its Documents folder in Files (On My iPad › Vane): presets copied there can be imported.
+        FILE_SHARING_ENABLED        TRUE
+        PLIST_TO_MERGE              "${VANE_IOS_FILES_PLIST}"
         IPHONE_SCREEN_ORIENTATIONS
             UIInterfaceOrientationPortrait
             UIInterfaceOrientationPortraitUpsideDown
@@ -212,6 +219,8 @@ if(IS_IOS)
             COPY_PLUGIN_AFTER_BUILD     FALSE
             DEVELOPMENT_TEAM            "${VANE_IOS_TEAM_ID}"
             BACKGROUND_AUDIO_ENABLED    TRUE
+            FILE_SHARING_ENABLED        TRUE
+            PLIST_TO_MERGE              "${VANE_IOS_FILES_PLIST}"
             IPHONE_SCREEN_ORIENTATIONS
                 UIInterfaceOrientationPortrait
                 UIInterfaceOrientationPortraitUpsideDown
