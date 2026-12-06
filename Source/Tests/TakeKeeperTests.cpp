@@ -79,7 +79,7 @@ public:
 
         beginTest ("take.mid is written at the host's tempo, its times still those of take.wav");
         {
-            vane::TakeKeeper t; t.prepare (sr); t.setTempo (132.0);
+            vane::TakeKeeper t; t.prepare (sr); t.setTempo (132.0); t.setMeter (3, 4);
             for (int b = 0; b < (int) (6.0 * sr) / block; ++b)
             {
                 juce::MidiBuffer m;
@@ -92,9 +92,14 @@ public:
             done = false; t.keep ({ 0.0, "Tempo", "" }, [&] (juce::var j) { got = j; done = true; });
             for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
             expectWithinAbsoluteError ((double) got.getProperty ("bpm", 0.0), 132.0, 0.001);
+            expectEquals (got.getProperty ("timeSignature", "").toString(), juce::String ("3/4"));
+            expectEquals (got.getProperty ("tempoFrom", "").toString(), juce::String ("host"));
             juce::MidiFile mf; juce::FileInputStream in (juce::File (got.getProperty ("path", "").toString()).getChildFile ("take.mid")); mf.readFrom (in);
             double tempo = 0.0, on = -1.0, off = -1.0, onBeat = -1.0;
+            int num = 0, den = 0;
             for (auto* e : *mf.getTrack (0)) if (e->message.isTempoMetaEvent()) tempo = 60.0 / e->message.getTempoSecondsPerQuarterNote();
+            for (auto* e : *mf.getTrack (0)) if (e->message.isTimeSignatureMetaEvent()) e->message.getTimeSignatureInfo (num, den);
+            expectEquals (num, 3); expectEquals (den, 4);
             for (auto* e : *mf.getTrack (0)) if (e->message.isNoteOn()) onBeat = e->message.getTimeStamp() / 960.0;
             mf.convertTimestampTicksToSeconds();
             for (auto* e : *mf.getTrack (0)) { if (e->message.isNoteOn()) on = e->message.getTimeStamp(); if (e->message.isNoteOff()) off = e->message.getTimeStamp(); }

@@ -6,7 +6,8 @@
 //
 //   <Music>/Vane/Takes/<date time> <Sound>/   (iOS: <Documents>/Takes/...)
 //     take.mid         the MIDI as it arrived, as a type-0 file; it starts with a marker naming the Sound,
-//                      at the host's tempo when it has one (else 120 bpm), its times matching take.wav
+//                      at the host's tempo when it has one (else 120 bpm) and its time signature if it has
+//                      one, its times matching take.wav
 //     take.wav         Vane's output, 16-bit stereo, at the session's sample rate
 //     take.vanepreset  the Sound as the take starts (a preset: loads anywhere a preset does)
 //     sounds/          when the Sound changed during the take (another preset, or an edit): each one, as
@@ -61,6 +62,12 @@ public:
     // places an imported MIDI file by beats: a file written at 120 bpm comes into a 132 bpm project 10% short,
     // and no longer lines up with take.wav. Its times stay the same seconds either way.
     void setTempo (double bpm) { hostBpm.store (bpm >= 20.0 && bpm <= 999.0 ? bpm : 0.0, std::memory_order_relaxed); }
+    // Audio thread: the host's time signature (0: none), written beside the tempo so the bars line up too.
+    void setMeter (int numerator, int denominator)
+    {
+        const bool ok = numerator >= 1 && numerator <= 64 && denominator >= 1 && denominator <= 64 && (denominator & (denominator - 1)) == 0;
+        hostMeter.store (ok ? numerator * 100 + denominator : 0, std::memory_order_relaxed);
+    }
 
     // Audio thread, before rendering: this block's incoming MIDI (short messages only).
     void addMidi (const juce::MidiBuffer& midi)
@@ -126,7 +133,8 @@ public:
 
         auto take = std::make_shared<Take>();
         take->sr = sr; take->start = start;
-        if (const double b = hostBpm.load (std::memory_order_relaxed); b > 0.0) take->bpm = b; take->frames = (int) (end - start);
+        if (const double b = hostBpm.load (std::memory_order_relaxed); b > 0.0) { take->bpm = b; take->fromHost = true; }
+        if (const int m = hostMeter.load (std::memory_order_relaxed); m > 0) { take->meterNum = m / 100; take->meterDen = m % 100; } take->frames = (int) (end - start);
         take->audio.resize ((size_t) take->frames * 2);
         for (int64_t f = start; f < end; ++f)
         {
@@ -193,7 +201,7 @@ public:
 private:
     struct MidiEvent { int64_t pos = 0; uint8_t size = 0; uint8_t bytes[3] {}; };
     struct SoundAt { int64_t pos = 0; juce::String name, state; bool edit = false; };
-    struct Take { double sr = 48000.0, bpm = 120.0; int64_t start = 0; int frames = 0; std::vector<int16_t> audio; std::vector<MidiEvent> midi;
+    struct Take { double sr = 48000.0, bpm = 120.0; int meterNum = 0, meterDen = 0; bool fromHost = false; int64_t start = 0; int frames = 0; std::vector<int16_t> audio; std::vector<MidiEvent> midi;
                   juce::String sound, state; juce::Time when; std::vector<SoundAt> sounds; };   // sounds: pos from the take's start
 
     static juce::var error (const juce::String& why)
@@ -228,6 +236,7 @@ private:
         {
             juce::MidiMessageSequence seq;
             seq.addEvent (juce::MidiMessage::tempoMetaEvent (usPerQuarter), 0.0);
+            if (t.meterNum > 0) seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (t.meterNum, t.meterDen), 0.0);
             seq.addEvent (juce::MidiMessage::textMetaEvent (6, "Vane take: " + t.sound + " (settings: take.vanepreset)"), 0.0);
             for (size_t i = 1; i < t.sounds.size(); ++i)
                 seq.addEvent (juce::MidiMessage::textMetaEvent (6, (t.sounds[i].edit ? "Edited: " : "Sound: ") + t.sounds[i].name),
@@ -264,6 +273,8 @@ private:
         o->setProperty ("when", t.when.toISO8601 (true));
         o->setProperty ("seconds", (double) t.frames / t.sr);
         o->setProperty ("bpm", 60.0e6 / usPerQuarter);   // take.mid's tempo
+        o->setProperty ("tempoFrom", t.fromHost ? "host" : "default");   // "default": the host gave none, 120 bpm
+        if (t.meterNum > 0) o->setProperty ("timeSignature", juce::String (t.meterNum) + "/" + juce::String (t.meterDen));
         o->setProperty ("notes", (int) std::count_if (t.midi.begin(), t.midi.end(), [] (const MidiEvent& e) { return (e.bytes[0] & 0xF0) == 0x90 && e.bytes[2] > 0; }));
         o->setProperty ("files", juce::var (juce::Array<juce::var> { "take.mid", "take.wav", "take.vanepreset" }));
         if (soundList.size() > 1) o->setProperty ("sounds", juce::var (soundList));
@@ -279,6 +290,7 @@ private:
     std::vector<MidiEvent> midiRing;
     std::atomic<int64_t> total { 0 }, midiCount { 0 }, lastActive { 0 }, phraseStart { 0 };
     std::atomic<double> hostBpm { 0.0 };
+    std::atomic<int> hostMeter { 0 };
     int notesHeld = 0;
     std::deque<SoundAt> sounds;   // message thread only
 };
