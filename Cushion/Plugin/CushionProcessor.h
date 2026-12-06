@@ -9,8 +9,12 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 
+#include <map>
+
+// OUTPUT: the whole output's level (dB), after MIX and either engine: makeup for the equal-power mix.
+//
 // ENGINE: the live reverb, or one of the impulse responses cushion-measure compares (References.h), played by
-// convolution so they can be heard side by side. In IR mode MIX, PRE-DELAY, WIDTH and TONE act as on the live
+// convolution so they can be heard side by side. In IR mode MIX, PRE-DELAY, WIDTH, TONE and OUTPUT act as on the live
 // reverb; the room's own knobs (SIZE, ROOM, the decay times, the reflections, MOTION) do not, since an impulse
 // response is a fixed room. The IRs are rendered at the session's sample rate on a background thread when first
 // asked for (none is stored on disk), each brought to the energy of Cushion's own, so a switch compares rooms, not
@@ -45,6 +49,22 @@ public:
     // whether the knobs still hold preset i's values (the panel says "edited" when they don't)
     bool matchesPreset (int i) const;
 
+    // The user's own presets: files in userPresetFolder(), one a preset (message thread only). Saving under a
+    // name that exists overwrites it (the panel asks first). The one chosen last is kept in the session.
+    static constexpr const char* kUserPresetExtension = ".cushionpreset";
+    static juce::File userPresetFolder();     // macOS ~/Library/Application Support/Cushion/Presets; iPadOS the
+                                              // same inside the app's container; Linux $XDG_DATA_HOME/Cushion/Presets
+                                              // (~/.local/share); Windows %APPDATA%\Cushion\Presets.
+                                              // $CUSHION_PRESET_DIR overrides it (the checks)
+    static juce::String legalPresetName (const juce::String&);   // as a file name allows; empty if nothing is left
+    static juce::StringArray userPresetNames();
+    static bool userPresetExists (const juce::String& name);
+    bool saveUserPreset (const juce::String& name);
+    bool loadUserPreset (const juce::String& name);
+    bool deleteUserPreset (const juce::String& name);
+    juce::String currentUserPreset() const;   // empty when the last chosen is a factory preset
+    bool matchesUserPreset();                 // whether the knobs still hold it
+
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
@@ -60,6 +80,13 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
+    static juce::File userPresetFile (const juce::String& name);
+    std::map<juce::String, float> currentValues() const;
+    bool readUserPreset (const juce::String& name, std::map<juce::String, float>& values);
+    std::map<juce::String, float> userValues;   // the current user preset's values ("(edited)" compares to them)
+    juce::String userValuesFor;
+    void applyOutput (float* L, float* R, int n);
+    float outNow = 1, outGlide = 0.001f;
     void run() override;          // the IR renderer (a background thread)
     void processChunk (float* L, float* R, const float* inR, int n);
 
@@ -102,6 +129,7 @@ private:
     std::atomic<float>* pSeed = nullptr;
     std::atomic<float>* pAir = nullptr;
     std::atomic<float>* pEngine = nullptr;
+    std::atomic<float>* pOutput = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CushionProcessor)
 };

@@ -3,7 +3,7 @@
 // Checks:
 //   - it loads, and its parameters' names are plain ASCII (Vane's rule)
 //   - an impulse at full mix: a finite tail, which dies (the last 0.25 s at least 40 dB under the first)
-//   - mix 0 passes the input untouched
+//   - mix 0 at OUTPUT 0 dB passes the input untouched; at OUTPUT -6 dB, the input at -6 dB
 //   - the state saved and restored brings the parameters back (VST3; in LV2 the host keeps them)
 //   - ENGINE: an impulse response plays (a tail), and switching between the live reverb and an IR while a
 //     chord plays adds no click (above 4 kHz, against the chord held in either engine)
@@ -88,11 +88,18 @@ int main (int argc, char** argv)
         for (auto c : nm + label) ascii = ascii && (juce::juce_wchar) c < 128;
     }
     std::printf ("     parameters: %s\n", names.joinIntoString (", ").toRawUTF8());
-    check (names.size() >= 14 && ascii, "14 parameters, ASCII names and labels");
+    check (names.size() >= 15 && ascii, "15 parameters, ASCII names and labels");
     auto* mix = param (*p, "Mix");
     auto* decay = param (*p, "Decay");
-    check (mix != nullptr && decay != nullptr, "Mix and Decay found by name");
-    if (! mix || ! decay) return 1;
+    auto* output = param (*p, "Output");
+    check (mix != nullptr && decay != nullptr && output != nullptr, "Mix, Decay and Output found by name");
+    if (! mix || ! decay || ! output) return 1;
+    auto* outputRanged = dynamic_cast<juce::RangedAudioParameter*> (output);
+    auto setOutputDb = [&] (float db)
+    {
+        // (a hosted parameter: its range isn't known here, but its text is: -12 .. +12 dB)
+        output->setValueNotifyingHost (outputRanged != nullptr ? outputRanged->convertTo0to1 (db) : (db + 12.0f) / 24.0f);
+    };
 
     p->setPlayConfigDetails (2, 2, fs, 512);
     p->prepareToPlay (fs, 512);
@@ -121,14 +128,24 @@ int main (int argc, char** argv)
     check (ll > 0 && rr > 0 && lr / std::sqrt (ll * rr) < 0.5, "a stereo tail (L/R correlation "
                                                                 + juce::String (lr / std::sqrt (ll * rr), 2) + ")");
 
-    // mix 0: the input untouched (after the mix has glided down)
+    // mix 0 at OUTPUT 0 dB: the input untouched (after the mix has glided down); at -6 dB, the input at -6 dB
     mix->setValueNotifyingHost (0.0f);
+    setOutputDb (0.0f);
     render (*p, fs, 3.0, 2, [] (int) { return 0.0f; });
     auto dry = render (*p, fs, 0.1, 2, [] (int i) { return (float) ((i * 7919) % 101) / 50.0f - 1.0f; });
     bool same = true;
     for (int i = 0; i < dry.getNumSamples(); ++i)
         same = same && dry.getSample (0, i) == (float) ((i * 7919) % 101) / 50.0f - 1.0f;
-    check (same, "mix 0 passes the input untouched");
+    check (same, "mix 0 at Output 0 dB passes the input untouched (Output reads " + output->getCurrentValueAsText() + ")");
+    setOutputDb (-6.0f);
+    render (*p, fs, 0.5, 2, [] (int) { return 0.0f; });
+    auto quiet = render (*p, fs, 0.1, 2, [] (int i) { return (float) ((i * 7919) % 101) / 50.0f - 1.0f; });
+    double worst = 0;
+    const double g = std::pow (10.0, -6.0 / 20.0);
+    for (int i = 0; i < quiet.getNumSamples(); ++i)
+        worst = juce::jmax (worst, std::abs (quiet.getSample (0, i) - g * ((double) ((i * 7919) % 101) / 50.0 - 1.0)));
+    check (worst < 1e-3, "mix 0 at Output -6 dB: the input at -6 dB (worst error " + juce::String (worst, 6) + ")");
+    setOutputDb (1.5f);
 
     // the state (VST3 only: in LV2 the host owns the control ports, keeps their values and writes them into
     // the plugin every cycle, so restoring parameters is the host's job, not the plugin's)

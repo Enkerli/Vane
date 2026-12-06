@@ -38,7 +38,8 @@ in ─► pre-delay ─┬─► EARLY (to the output only)
                        Output: L reads every line with a random sign; R the same, half the lines flipped
                        (pairs of neighbouring lengths, one of each flipped).
 
-wet = EARLY × 0.5 × EARLY knob + LATE × 3.2 / √DECAY  →  WIDTH (mid/side)  →  TONE (±3 dB at 250 Hz, ±6 dB at 2.5 kHz)
+wet = EARLY × 0.5 × EARLY knob + LATE × 3.2 / √DECAY  →  WIDTH (mid/side, 0–2)  →  TONE (±3 dB at 250 Hz, ±6 dB at 2.5 kHz)
+out = (√(1 − MIX) × dry + √MIX × wet) × OUTPUT
 out = √(1 − MIX) × dry + √MIX × wet
 ```
 
@@ -203,7 +204,7 @@ coefficients in one step. What 0.4.0 does instead:
 
 | Knob | How it moves |
 | --- | --- |
-| Mix, Width, Tone, Early, Diffusion, Warmth (on the reflections) | gains glide (15 ms). Tone is now fixed filters (a one-pole lowpass at 250 Hz, a highpass at 2.5 kHz) whose shares glide, instead of shelves whose coefficients change |
+| Mix, Width, Tone, Output, Early, Diffusion, Warmth (on the reflections) | gains glide (15 ms). Tone is now fixed filters (a one-pole lowpass at 250 Hz, a highpass at 2.5 kHz) whose shares glide, instead of shelves whose coefficients change |
 | Decay, Low Decay, Warmth, Air Decay (the tail) | the four decay times glide (60 ms, on a log scale); every line's three shelves and gain are recomputed every 16 samples and ramp to the new values sample by sample |
 | Motion | its depth glides (100 ms); the rotations keep turning from where they were |
 | Size | the lines' lengths glide (100 ms), their losses following; the reflections crossfade (40 ms) to the new pattern, the new set running unheard for 8 ms first so its allpasses are full |
@@ -236,10 +237,65 @@ under the sound.
 | Low Decay | -87.9 | -95.6 | -94.6 |
 | Mix | -100.8 | -100.8 | -97.9 |
 
+0.5.0 sweeps Width over its new range (0 to 200%) and adds Output (−12 to +12 dB): Width moving -96.2 dB (held
+-91.2), Output moving -92.5 dB (held -95.6).
+
 Room, moving, stays 10 dB over its held runs: the held runs are rooms 1 and 5, and rooms 2 to 4 have a little more
 above 4 kHz of their own; it is 83 dB under the sound. The host check (`cushion-hostcheck`) measures the Engine
 switch the same way, in the built plugin: live to an IR and back under the chord (an engine that starts begins from
 silence and hears its input fade in over 30 ms, so its onset is not a click).
+
+## Loudness
+
+Alex, playing 0.4.0: whatever the room, Cushion sounded softer than the dry sound. Three reasons, measured
+(`cushion-measure --loudness`: integrated loudness, ITU-R BS.1770-4, of the output against the dry signal, on pink
+noise, a line of short horn-like notes with gaps, and the same line legato, ten seconds each):
+
+1. **The equal-power mix takes from the dry.** At MIX 30% the dry is at √0.7, -1.5 dB. The attack of every note,
+   before the room answers, is that much quieter.
+2. **The wet is quieter than the dry it replaces**: 4 to 5 LU at the defaults (-5.0 noise, -4.3 notes, -4.5 legato).
+   Its energy is close to the input's, but its highs die early (WARMTH), and loudness weighs the highs (the
+   K-weighting's +4 dB shelf above 1.7 kHz). Brighter rooms lose less (Bright wood -3.6 to -3.8), darker ones more
+   (Felt-lined to -6.6).
+3. **The two don't add up to the dry's level.** 0.7 of the dry's power plus 0.3 of a quieter wet: the default room
+   comes out at -1.0 (noise), -0.3 (notes), -0.3 LU (legato). The equal-power law keeps the sum's *power* only when
+   the wet is as loud as the dry.
+
+The fix is a plain OUTPUT gain after the mix (−12 to +12 dB, smoothed like the other gains) rather than a louder wet
+(which would change what every MIX setting means) or an automatic makeup (which would hide what it does). Each
+preset carries its own: the smallest 0.5 dB step that leaves it at least 0.2 LU over the dry on all three signals.
+The default, +1.5 dB, also brings the attack back to the dry's level (-1.5 + 1.5). The send preset's +5.5 dB makes
+its all-wet output as loud as what was sent.
+
+| Preset | Mix | at 0 dB (noise / notes / legato) | Output | at its Output | wet alone |
+| --- | --- | --- | --- | --- | --- |
+| Rehearsal room (default) | 30% | -1.0 / -0.3 / -0.3 | +1.5 | +0.5 / +1.2 / +1.2 | -5.0 / -4.3 / -4.5 |
+| Practice booth | 22% | -0.7 / -0.3 / -0.2 | +1.0 | +0.3 / +0.7 / +0.8 | -5.2 / -0.9 / -0.8 |
+| Small studio | 20% | -0.6 / -0.9 / -0.9 | +1.5 | +0.9 / +0.6 / +0.6 | -4.7 / -3.3 / -3.4 |
+| Large rehearsal room | 30% | -1.1 / -1.0 / -1.2 | +1.5 | +0.4 / +0.5 / +0.3 | -5.6 / -3.7 / -3.7 |
+| Softened chapel | 32% | -1.1 / -1.4 / -1.5 | +2.0 | +0.9 / +0.6 / +0.5 | -5.5 / -5.1 / -5.1 |
+| Felt-lined | 30% | -1.2 / -0.3 / -0.3 | +1.5 | +0.3 / +1.2 / +1.2 | -6.6 / -4.5 / -4.7 |
+| Bright wood | 28% | -0.8 / -0.9 / -1.0 | +1.5 | +0.7 / +0.6 / +0.5 | -3.8 / -3.7 / -3.6 |
+| Section glue | 18% | -0.5 / -0.5 / -0.5 | +1.0 | +0.5 / +0.5 / +0.5 | -4.1 / -1.8 / -1.7 |
+| Soloist's halo | 25% | -0.8 / -0.9 / -1.0 | +1.5 | +0.7 / +0.6 / +0.5 | -5.3 / -3.7 / -3.6 |
+| Rehearsal room (send) | 100% | -5.0 / -4.3 / -4.5 | +5.5 | +0.5 / +1.2 / +1.0 | -5.0 / -4.3 / -4.5 |
+
+(The practice booth's wet is nearly as loud as the dry on the notes: its tail is so short that the wet is mostly
+the early reflections, which carry the attack.) A slightly louder sound tends to be heard as a better one, so a
+comparison by ear is fairest with Output matched to the measured level, not pushed past it. `cushion-tests`
+(`notQuieter`) checks the defaults stay at or over the dry. The measuring tools (cushion-measure's impulse responses,
+the IRs the plugin plays) run at 0 dB: their files are byte for byte what 0.4.0 wrote.
+
+## Wider than the room
+
+WIDTH went from 0–100% to 0–200%. It acts on the wet as mid and side: `L = M + w·S`, `R = M − w·S`, with
+`M = (L + R)/2`, `S = (L − R)/2`. Under 100% it narrows the room toward mono, as before; over 100% the side is
+raised (at 200%, +6 dB), so the tail spreads past the speakers' span. The mid is never touched, so the mono sum
+(L + R) is the same at any width: nothing cancels when a phone, a PA or a mono bus folds it down. `cushion-tests`
+(`widthMonoSafe`) checks the mono sums at 100% and 200% differ by less than -100 dB, the side rises 6.02 dB, and 0%
+is mono. The gain glides (15 ms) like the others; the sweep 0 → 200% → 0 is in the click table above. The stereo
+loudness of the wet rises with it (the wet alone, on the legato line: +4.2 LU from 100% to 200%, +2.3 LU at 150%), which is what
+widening means: Output is there if that matters.
 
 ## The impulse responses in the plugin
 
@@ -360,7 +416,7 @@ validation of the proxy.
 | `Source/CushionReverb.h` | the reverb (no JUCE; header only; real-time safe) |
 | `Source/Analysis.h` | the measures (tools and tests only) |
 | `Source/References.h` | the reference impulse responses (cushion-measure and the plugin's Engine menu) |
-| `cli/cushion_measure.cpp` | the candidates measured, the sweeps, the IRs (`--wav DIR`, `--sweep`) |
-| `tests/cushion_tests.cpp` | the checks: bypass, stability, determinism, decay on target, one slope, dense soon, no ringing, in tune, width, quiet knob changes, the decay display's mapping |
+| `cli/cushion_measure.cpp` | the candidates measured, the sweeps, the IRs, the presets' loudness (`--wav DIR`, `--sweep`, `--loudness`) |
+| `tests/cushion_tests.cpp` | the checks: bypass, loudness at the defaults, width over 100% (mono-safe), stability, determinism, decay on target, one slope, dense soon, no ringing, in tune, width, quiet knob changes, the decay display's mapping, the presets |
 | `Plugin/` | the JUCE audio effect, its panel (`CushionEditor`), the host check, the snapshot tool |
 | `docs/media/` | the panel's snapshots |

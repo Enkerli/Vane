@@ -76,6 +76,7 @@ void Look::use (const Palette& q)
     setColour (juce::PopupMenu::textColourId, p->fg);
     setColour (juce::PopupMenu::highlightedBackgroundColourId, p->accent.withAlpha (0.2f));
     setColour (juce::PopupMenu::highlightedTextColourId, p->fg);
+    setColour (juce::PopupMenu::headerTextColourId, p->muted);
 }
 
 void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end,
@@ -474,6 +475,85 @@ void ReflectionsView::paint (juce::Graphics& g)
     }
 }
 
+// -------------------------------------------------------------------------------------------------- a question
+
+Dialog::Dialog (const Palette& pal, const juce::String& t, const juce::String& m, const juce::String& yes, bool wn,
+                const juce::String& initial)
+    : p (pal), title (t), message (m), withName (wn)
+{
+    setWantsKeyboardFocus (true);
+    yesButton.setButtonText (yes);
+    noButton.setButtonText ("Cancel");
+    yesButton.onClick = [this] { finish (true); };
+    noButton.onClick = [this] { finish (false); };
+    yesButton.setColour (juce::TextButton::buttonColourId, p.accent);
+    yesButton.setColour (juce::TextButton::textColourOffId, p.raised);
+    addAndMakeVisible (yesButton);
+    addAndMakeVisible (noButton);
+    if (withName)
+    {
+        name.setText (initial, false);
+        name.setFont (font (15.0f));
+        name.setJustification (juce::Justification::centredLeft);
+        name.setIndents (8, 0);
+        name.onReturnKey = [this] { finish (true); };
+        name.onEscapeKey = [this] { finish (false); };
+        addAndMakeVisible (name);
+    }
+}
+
+void Dialog::focus()
+{
+    if (withName) { name.grabKeyboardFocus(); name.selectAll(); }
+    else grabKeyboardFocus();
+}
+
+void Dialog::finish (bool yes)
+{
+    if (auto done = std::move (onDone)) { onDone = nullptr; done (yes, name.getText()); }
+}
+
+bool Dialog::keyPressed (const juce::KeyPress& k)
+{
+    if (k == juce::KeyPress::returnKey) { finish (true); return true; }
+    if (k == juce::KeyPress::escapeKey) { finish (false); return true; }
+    return false;
+}
+
+void Dialog::resized()
+{
+    const float s = (float) getWidth() / (float) kW;
+    auto px = [s] (int v) { return juce::roundToInt ((float) v * s); };
+    card = getLocalBounds().withSizeKeepingCentre (px (420), px (withName ? 176 : 140));
+    auto r = card.reduced (px (20), px (16));
+    r.removeFromTop (px (56));                          // the title and the line
+    if (withName) name.setBounds (r.removeFromTop (px (32)));
+    auto buttons = r.removeFromBottom (px (30));
+    yesButton.setBounds (buttons.removeFromRight (px (110)));
+    buttons.removeFromRight (px (10));
+    noButton.setBounds (buttons.removeFromRight (px (96)));
+}
+
+void Dialog::paint (juce::Graphics& g)
+{
+    const float s = (float) getWidth() / (float) kW;
+    g.fillAll (p.bg.withAlpha (0.6f));
+    auto c = card.toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.12f));
+    g.fillRoundedRectangle (c.translated (0, 3 * s).expanded (2 * s), 8.0f);
+    g.setColour (p.raised);
+    g.fillRoundedRectangle (c, 8.0f);
+    g.setColour (p.borderStrong);
+    g.drawRoundedRectangle (c.reduced (0.5f), 8.0f, 1.0f);
+    auto r = card.reduced ((int) (20 * s), (int) (16 * s));
+    g.setColour (p.fg);
+    g.setFont (font (16.0f * s, true));
+    g.drawText (title, r.removeFromTop ((int) (24 * s)), juce::Justification::centredLeft);
+    g.setColour (p.fg2);
+    g.setFont (font (13.5f * s));
+    g.drawFittedText (message, r.removeFromTop ((int) (28 * s)), juce::Justification::centredLeft, 2);
+}
+
 // -------------------------------------------------------------------------------------------------- the editor
 
 CushionEditor::Knob& CushionEditor::add (const juce::String& id, const juce::String& name, const juce::String& hintText, bool big)
@@ -529,12 +609,16 @@ CushionEditor::CushionEditor (CushionProcessor& p)
     auto& diff = add ("diffusion", "Diffusion", "smears each group of reflections: 0 distinct taps, 100 soft bursts.");
     auto& motion = add ("motion", "Motion", "the tail's mixing turns slowly, so no resonance stays put. No delay "
                                             "changes length: a held chord keeps its pitch.");
-    auto& width = add ("width", "Width", "the wet's stereo width. 0 is mono.");
+    auto& width = add ("width", "Width", "the wet's stereo width: 0 mono, 100 as the room made it, up to 200 wider "
+                                         "still (its sides raised). The mono sum stays the same at any width.");
     auto& tone = add ("tone", "Tone", "tilts the wet, darker to brighter: up to 3 dB at 250 Hz and 6 dB at 2.5 kHz.");
     tone.slider.getProperties().set ("bipolar", true);
     auto& m = add ("mix", "Mix", "the wet against the dry, at equal power. The right amount is often one you "
                                  "barely notice.", true);
     mix = &m;
+    output = &add ("output", "Output", "the whole output's level, after MIX. Mixing at equal power, Cushion would "
+                                       "sound a little softer than the dry sound: the default (+1.5 dB) makes up for it.");
+    output->slider.getProperties().set ("bipolar", true);
 
     groups = { { "ROOM", { &size, &room, &pre }, {} },
                { "DECAY", { &decay, &low, &warmth, &air }, {} },
@@ -583,24 +667,22 @@ CushionEditor::CushionEditor (CushionProcessor& p)
         engineBox.addItemList (prm->choices, 1);
     engineBox.getProperties().set ("hint", juce::String ("Engine: Cushion as it plays live, or an impulse response "
         "to compare it with (Cushion's earlier voicings, Vane's Room, Schroeder's 1962 reverberator, decaying noise), "
-        "each at Cushion's level. With an IR, only MIX, PRE-DELAY, WIDTH and TONE act."));
+        "each at Cushion's level. With an IR, only MIX, PRE-DELAY, WIDTH, TONE and OUTPUT act."));
     engineAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.state, "engine", engineBox);
     addAndMakeVisible (engineBox);
 
-    // PRESET: the factory presets; choosing one sets every knob (MIX too) and the live engine
-    for (int i = 0; i < cushion::presets::kCount; ++i)
-        presetBox.addItem (cushion::presets::kAll[i].name, i + 1);
+    // PRESET: the factory presets, then the user's own; choosing one sets every knob (MIX and OUTPUT too). Below
+    // them: save the knobs as a new preset, over the current one, or delete it
     presetBox.getProperties().set ("hint", juce::String ("Preset: rooms of the same kind, from a practice booth to "
-        "a softened chapel, and a few uses (a section's glue, a soloist's halo, a send). Each sets every knob, MIX too."));
+        "a softened chapel, a few uses, and your own. Each sets every knob, MIX and OUTPUT too. Save yours from "
+        "this menu."));
+    presetBox.beforeOpening = [this] { fillPresetMenu(); };
     presetBox.onChange = [this]
     {
-        const int i = presetBox.getSelectedId() - 1;
-        if (i < 0) return;
-        proc.setCurrentProgram (i);
-        hint.setText (juce::String (cushion::presets::kAll[i].name) + ": " + cushion::presets::kAll[i].what,
-                      juce::dontSendNotification);
-        showPreset();
+        const int id = presetBox.getSelectedId();
+        if (id != 0) presetChosen (id);
     };
+    fillPresetMenu();
     addAndMakeVisible (presetBox);
     {
         juce::PropertiesFile settings (settingsFile());
@@ -641,14 +723,140 @@ void CushionEditor::timerCallback()
 
 void CushionEditor::showPreset()
 {
+    const auto user = proc.currentUserPreset();
     const int i = proc.getCurrentProgram();
-    const juce::String name (cushion::presets::kAll[i].name);
-    const juce::String text = proc.matchesPreset (i) ? name : name + " (edited)";
+    juce::String text;
+    if (user.isNotEmpty()) text = proc.matchesUserPreset() ? user : user + " (edited)";
+    else
+    {
+        const juce::String name (cushion::presets::kAll[i].name);
+        text = proc.matchesPreset (i) ? name : name + " (edited)";
+    }
     if (presetBox.getText() != text)
     {
         presetBox.setSelectedId (0, juce::dontSendNotification);
         presetBox.setText (text, juce::dontSendNotification);
     }
+}
+
+void CushionEditor::fillPresetMenu()
+{
+    presetBox.clear (juce::dontSendNotification);
+    for (int i = 0; i < cushion::presets::kCount; ++i)
+        presetBox.addItem (cushion::presets::kAll[i].name, i + 1);
+    presetBox.addSeparator();
+    presetBox.addSectionHeading ("Your presets");
+    userNames = CushionProcessor::userPresetNames();
+    for (int i = 0; i < userNames.size(); ++i)
+        presetBox.addItem (userNames[i], kUserBase + i);
+    if (userNames.isEmpty())
+    {
+        presetBox.addItem ("(none yet: save one below)", kUserBase - 1);
+        presetBox.setItemEnabled (kUserBase - 1, false);
+    }
+    presetBox.addSeparator();
+    const auto user = proc.currentUserPreset();
+    const bool userThere = user.isNotEmpty() && CushionProcessor::userPresetExists (user);
+    presetBox.addItem ("Save as...", kSaveAs);
+    presetBox.addItem (userThere ? "Save over \"" + user + "\"" : juce::String ("Save over (a preset of yours)"), kSaveOver);
+    presetBox.setItemEnabled (kSaveOver, userThere);
+    presetBox.addItem (userThere ? "Delete \"" + user + "\"..." : juce::String ("Delete (a preset of yours)"), kDelete);
+    presetBox.setItemEnabled (kDelete, userThere);
+   #if ! JUCE_IOS
+    presetBox.addItem ("Show the presets' folder", kShowFolder);
+   #endif
+    presetBox.setSelectedId (0, juce::dontSendNotification);
+    showPreset();
+}
+
+void CushionEditor::presetChosen (int id)
+{
+    const auto user = proc.currentUserPreset();
+    if (id >= 1 && id <= cushion::presets::kCount)
+    {
+        const int i = id - 1;
+        proc.setCurrentProgram (i);
+        hint.setText (juce::String (cushion::presets::kAll[i].name) + ": " + cushion::presets::kAll[i].what,
+                      juce::dontSendNotification);
+    }
+    else if (id >= kUserBase && id < kUserBase + userNames.size())
+    {
+        const auto name = userNames[id - kUserBase];
+        hint.setText (proc.loadUserPreset (name) ? name + ": your preset."
+                                                 : name + ": this preset could not be read (its file has gone, or is damaged).",
+                      juce::dontSendNotification);
+    }
+    else if (id == kSaveAs)
+        askName();
+    else if (id == kSaveOver && user.isNotEmpty())
+        confirm ("Save over \"" + user + "\"?", "Its settings will be replaced by the knobs as they are now.", "Save over",
+                 [this, user] { saveAs (user); });
+    else if (id == kDelete && user.isNotEmpty())
+        confirm ("Delete \"" + user + "\"?", "Its file will be deleted. The knobs stay as they are.", "Delete", [this, user]
+        {
+            const bool ok = proc.deleteUserPreset (user);
+            hint.setText (ok ? user + ": deleted." : user + ": could not be deleted.", juce::dontSendNotification);
+            fillPresetMenu();
+        });
+    else if (id == kShowFolder)
+    {
+        const auto folder = CushionProcessor::userPresetFolder();
+        folder.createDirectory();
+        folder.revealToUser();
+    }
+    presetBox.setSelectedId (0, juce::dontSendNotification);
+    showPreset();
+}
+
+void CushionEditor::ask (const juce::String& title, const juce::String& message, const juce::String& yes,
+                         bool withName, const juce::String& name, std::function<void (juce::String)> then)
+{
+    dialog = std::make_unique<cushionui::Dialog> (look.palette(), title, message, yes, withName, name);
+    dialog->onDone = [this, then] (bool ok, juce::String typed)
+    {
+        // (the dialog goes on the next message: this runs inside its button's click)
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<CushionEditor> (this), ok, typed, then]
+        {
+            if (safe == nullptr) return;
+            safe->dialog.reset();
+            if (ok && then) then (typed);
+        });
+    };
+    addAndMakeVisible (*dialog);
+    dialog->setBounds (getLocalBounds());
+    dialog->focus();
+}
+
+void CushionEditor::askName()
+{
+    const auto user = proc.currentUserPreset();
+    ask ("Save as a preset of yours", "A name for the knobs as they are now:", "Save", true,
+         user.isNotEmpty() ? user : juce::String ("My room"), [this] (juce::String typed)
+    {
+        const auto name = CushionProcessor::legalPresetName (typed);
+        if (name.isEmpty())
+            hint.setText ("A preset needs a name (letters, digits, spaces).", juce::dontSendNotification);
+        else if (CushionProcessor::userPresetExists (name))
+            confirm ("\"" + name + "\" exists", "Save over it? Its settings will be replaced by the knobs as they "
+                     "are now.", "Save over", [this, name] { saveAs (name); });
+        else
+            saveAs (name);
+    });
+}
+
+void CushionEditor::confirm (const juce::String& title, const juce::String& message, const juce::String& yes,
+                             std::function<void()> then)
+{
+    ask (title, message, yes, false, {}, [then] (juce::String) { if (then) then(); });
+}
+
+void CushionEditor::saveAs (const juce::String& name)
+{
+    const bool ok = proc.saveUserPreset (name);
+    hint.setText (ok ? CushionProcessor::legalPresetName (name) + ": saved, in " + CushionProcessor::userPresetFolder().getFullPathName()
+                     : name + ": could not be saved in " + CushionProcessor::userPresetFolder().getFullPathName(),
+                  juce::dontSendNotification);
+    fillPresetMenu();
 }
 
 void CushionEditor::refreshDisplays()
@@ -689,7 +897,7 @@ void CushionEditor::refreshDisplays()
     for (auto& k : knobs)
     {
         const auto id = k->attachment != nullptr ? k->slider.getProperties()["id"].toString() : juce::String();
-        const bool acts = ir < 0 || id == "mix" || id == "predelay" || id == "width" || id == "tone";
+        const bool acts = ir < 0 || id == "mix" || id == "predelay" || id == "width" || id == "tone" || id == "output";
         k->slider.setAlpha (acts ? 1.0f : 0.35f);
         k->name.setAlpha (acts ? 1.0f : 0.35f);
     }
@@ -789,7 +997,8 @@ void CushionEditor::paint (juce::Graphics& g)
     // the mix's own well
     if (mix != nullptr)
     {
-        auto r = mix->slider.getBounds().getUnion (mix->name.getBounds()).expanded ((int) (10 * s)).toFloat();
+        auto r = mix->slider.getBounds().getUnion (mix->name.getBounds()).getUnion (output->slider.getBounds())
+                     .expanded ((int) (10 * s)).toFloat();
         panel (g, pal, r, pal.raised);
     }
     // the hint bar
@@ -802,6 +1011,7 @@ void CushionEditor::resized()
     auto px = [s] (int v) { return juce::roundToInt ((float) v * s); };
     auto area = getLocalBounds();
     area.removeFromTop (px (56));
+    if (dialog != nullptr) dialog->setBounds (getLocalBounds());
     lookButton.setBounds (juce::Rectangle<int> (getWidth() - px (24) - px (112), px (15), px (112), px (26)));
     engineBox.setBounds (juce::Rectangle<int> (lookButton.getX() - px (12) - px (230), px (15), px (230), px (26)));
     presetBox.setBounds (juce::Rectangle<int> (engineBox.getX() - px (12) - px (230), px (15), px (230), px (26)));
@@ -816,14 +1026,20 @@ void CushionEditor::resized()
     reflectionsView.setBounds (left);
     area.removeFromLeft (px (24));
 
-    // MIX, right
+    // MIX, right, and OUTPUT under it
     auto mixArea = area.removeFromRight (px (140)).reduced (px (10), 0);
     area.removeFromRight (px (16));
     {
-        auto r = mixArea.withSizeKeepingCentre (mixArea.getWidth(), px (190));
-        mix->name.setBounds (r.removeFromTop (px (22)));
+        auto r = mixArea.withSizeKeepingCentre (mixArea.getWidth(), px (330));
+        auto top = r.removeFromTop (px (190));
+        mix->name.setBounds (top.removeFromTop (px (22)));
         mix->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, px (90), px (20));
-        mix->slider.setBounds (r);
+        mix->slider.setBounds (top);
+        r.removeFromTop (px (14));
+        auto o = r.withSizeKeepingCentre (px (96), r.getHeight());
+        output->name.setBounds (o.removeFromTop (px (20)));
+        output->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, px (80), px (20));
+        output->slider.setBounds (o);
     }
 
     // the four groups, two by two

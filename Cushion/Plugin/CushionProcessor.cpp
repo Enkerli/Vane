@@ -7,11 +7,11 @@ bool sameRate (double a, double b) { return std::abs (a - b) < 0.5; }   // (samp
 
 using Range = juce::NormalisableRange<float>;
 
-// a 0..1 knob shown as a percentage
-std::unique_ptr<juce::AudioParameterFloat> percent (const char* id, const char* name, float def)
+// a 0..1 knob (0..hi) shown as a percentage
+std::unique_ptr<juce::AudioParameterFloat> percent (const char* id, const char* name, float def, float hi = 1.0f)
 {
     return std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { id, 1 }, name, Range (0.0f, 1.0f, 0.001f), def,
+        juce::ParameterID { id, 1 }, name, Range (0.0f, hi, 0.001f), def,
         juce::AudioParameterFloatAttributes()
             .withLabel ("%")
             .withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v * 100.0f)); })
@@ -50,12 +50,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout CushionProcessor::layout()
     l.add (percent ("diffusion", "Diffusion", d.diffusion));
     l.add (ranged ("predelay", "Pre-delay", skewed (0.0f, 60.0f, 12.0f), d.predelay, "ms", 1));
     l.add (percent ("motion", "Motion", d.motion));
-    l.add (percent ("width", "Width", d.width));
+    l.add (percent ("width", "Width", d.width, 2.0f));   // over 100%: the wet's side widened (mid/side)
     l.add (ranged ("tone", "Tone", Range (-1.0f, 1.0f, 0.01f), d.tone * 2.0f - 1.0f, "", 2));   // -1 dark, +1 bright
     l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "seed", 1 }, "Room", 1, 64, (int) d.seed));
     juce::StringArray engines { "Cushion (live)" };
     for (int k = 0; k < cushion::refs::kKinds; ++k) engines.add (juce::String ("IR: ") + cushion::refs::displayName (k));
     l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "engine", 1 }, "Engine", engines, 0));
+    l.add (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "output", 1 }, "Output", Range (-12.0f, 12.0f, 0.1f), d.output,
+        juce::AudioParameterFloatAttributes()
+            .withLabel ("dB")
+            .withStringFromValueFunction ([] (float v, int) { return (v > 0.04f ? "+" : "") + juce::String (v, 1); })));
     return l;
 }
 
@@ -80,6 +85,7 @@ CushionProcessor::CushionProcessor()
     pSeed = state.getRawParameterValue ("seed");
     pAir = state.getRawParameterValue ("air");
     pEngine = state.getRawParameterValue ("engine");
+    pOutput = state.getRawParameterValue ("output");
 
     // until an IR is asked for, the convolution holds silence (its own default is a single impulse: the dry sound)
     juce::AudioBuffer<float> none (2, 64);
@@ -104,7 +110,8 @@ std::vector<std::pair<const char*, float>> valuesOf (const cushion::Params& p)
     return { { "mix", p.mix }, { "size", p.size }, { "decay", p.decay }, { "low", p.low },
              { "warmth", p.warmth }, { "air", p.air }, { "early", p.early }, { "diffusion", p.diffusion },
              { "predelay", p.predelay }, { "motion", p.motion }, { "width", p.width },
-             { "tone", p.tone * 2.0f - 1.0f }, { "seed", (float) p.seed }, { "engine", 0.0f } };
+             { "tone", p.tone * 2.0f - 1.0f }, { "seed", (float) p.seed }, { "engine", 0.0f },
+             { "output", p.output } };
 }
 } // namespace
 
@@ -126,6 +133,7 @@ void CushionProcessor::setCurrentProgram (int i)
     if (! juce::isPositiveAndBelow (i, cushion::presets::kCount))
         return;
     state.state.setProperty ("preset", i, nullptr);
+    state.state.setProperty ("userPreset", juce::String(), nullptr);
     for (const auto& [id, v] : valuesOf (cushion::presets::kAll[i].p))
         if (auto* prm = state.getParameter (id))
         {
@@ -140,6 +148,161 @@ bool CushionProcessor::matchesPreset (int i) const
     if (! juce::isPositiveAndBelow (i, cushion::presets::kCount))
         return false;
     for (const auto& [id, v] : valuesOf (cushion::presets::kAll[i].p))
+        if (auto* prm = state.getParameter (id))
+            if (std::abs (prm->getValue() - prm->convertTo0to1 (v)) > 0.002f)
+                return false;
+    return true;
+}
+
+// ── The user's presets ───────────────────────────────────────────────────────
+// One file a preset, <name>.cushionpreset, in a folder of the user's (userPresetFolder()): XML, each parameter's
+// value in its own units, so a preset written by this version still loads when parameters are added (those
+// missing from a file take their defaults). The preset last chosen is kept in the state ("userPreset"), so a
+// session reopens showing it; the host's programs stay the ten factory presets.
+juce::File CushionProcessor::userPresetFolder()
+{
+    if (auto env = juce::SystemStats::getEnvironmentVariable ("CUSHION_PRESET_DIR", {}); env.isNotEmpty())
+        return juce::File (env);   // (the checks: a folder of their own)
+   #if JUCE_MAC || JUCE_IOS
+    // ~/Library/Application Support/Cushion/Presets (on iPadOS, inside the app's or the AUv3's own container)
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("Application Support").getChildFile ("Cushion").getChildFile ("Presets");
+   #elif JUCE_LINUX || JUCE_BSD
+    // $XDG_DATA_HOME/Cushion/Presets, else ~/.local/share/Cushion/Presets
+    auto xdg = juce::SystemStats::getEnvironmentVariable ("XDG_DATA_HOME", {});
+    const auto base = xdg.startsWith ("/") ? juce::File (xdg)
+                                           : juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile (".local/share");
+    return base.getChildFile ("Cushion").getChildFile ("Presets");
+   #else
+    // %APPDATA%\Cushion\Presets
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("Cushion").getChildFile ("Presets");
+   #endif
+}
+
+juce::String CushionProcessor::legalPresetName (const juce::String& name)
+{
+    return juce::File::createLegalFileName (name.trim()).trim().substring (0, 64).trim();
+}
+
+juce::File CushionProcessor::userPresetFile (const juce::String& name)
+{
+    return userPresetFolder().getChildFile (legalPresetName (name) + kUserPresetExtension);
+}
+
+juce::StringArray CushionProcessor::userPresetNames()
+{
+    juce::StringArray names;
+    for (const auto& f : userPresetFolder().findChildFiles (juce::File::findFiles, false,
+                                                            juce::String ("*") + kUserPresetExtension))
+        names.add (f.getFileNameWithoutExtension());
+    names.sort (true);
+    return names;
+}
+
+bool CushionProcessor::userPresetExists (const juce::String& name)
+{
+    return legalPresetName (name).isNotEmpty() && userPresetFile (name).existsAsFile();
+}
+
+std::map<juce::String, float> CushionProcessor::currentValues() const
+{
+    std::map<juce::String, float> v;
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+            v[rp->getParameterID()] = rp->convertFrom0to1 (rp->getValue());
+    return v;
+}
+
+bool CushionProcessor::saveUserPreset (const juce::String& name)
+{
+    const auto legal = legalPresetName (name);
+    if (legal.isEmpty()) return false;
+    const auto folder = userPresetFolder();
+    if (! folder.isDirectory() && ! folder.createDirectory()) return false;
+    juce::XmlElement xml ("CushionPreset");
+    xml.setAttribute ("name", legal);
+   #ifdef JucePlugin_VersionString
+    xml.setAttribute ("version", JucePlugin_VersionString);
+   #endif
+    const auto values = currentValues();
+    for (const auto& [id, v] : values)
+    {
+        auto* e = xml.createNewChildElement ("PARAM");
+        e->setAttribute ("id", id);
+        e->setAttribute ("value", (double) v);
+    }
+    if (! xml.writeTo (userPresetFile (legal))) return false;
+    state.state.setProperty ("userPreset", legal, nullptr);
+    userValues = values;
+    userValuesFor = legal;
+    return true;
+}
+
+bool CushionProcessor::readUserPreset (const juce::String& name, std::map<juce::String, float>& values)
+{
+    const auto xml = juce::XmlDocument::parse (userPresetFile (name));
+    if (xml == nullptr || ! xml->hasTagName ("CushionPreset")) return false;
+    values.clear();
+    for (auto* p : getParameters())   // what a file lacks (an older version's): the default
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+            values[rp->getParameterID()] = rp->convertFrom0to1 (rp->getDefaultValue());
+    for (auto* e : xml->getChildWithTagNameIterator ("PARAM"))
+    {
+        const auto id = e->getStringAttribute ("id");
+        if (values.count (id) != 0) values[id] = (float) e->getDoubleAttribute ("value", values[id]);
+    }
+    return true;
+}
+
+bool CushionProcessor::loadUserPreset (const juce::String& name)
+{
+    std::map<juce::String, float> values;
+    if (! readUserPreset (name, values)) return false;
+    for (const auto& [id, v] : values)
+        if (auto* prm = state.getParameter (id))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+            prm->endChangeGesture();
+        }
+    const auto legal = legalPresetName (name);
+    state.state.setProperty ("userPreset", legal, nullptr);
+    // what the knobs now hold (the file's values, as the parameters round them): "(edited)" compares to these
+    userValues = currentValues();
+    userValuesFor = legal;
+    return true;
+}
+
+bool CushionProcessor::deleteUserPreset (const juce::String& name)
+{
+    const auto legal = legalPresetName (name);
+    if (legal.isEmpty() || ! userPresetFile (legal).existsAsFile() || ! userPresetFile (legal).deleteFile()) return false;
+    if (currentUserPreset() == legal)
+    {
+        state.state.setProperty ("userPreset", juce::String(), nullptr);
+        userValuesFor = {};
+    }
+    return true;
+}
+
+juce::String CushionProcessor::currentUserPreset() const
+{
+    return state.state.getProperty ("userPreset", juce::String()).toString();
+}
+
+bool CushionProcessor::matchesUserPreset()
+{
+    const auto name = currentUserPreset();
+    if (name.isEmpty()) return false;
+    if (userValuesFor != name)
+    {
+        // (a session reopened: its preset's values, from its file; if the file has gone, compared with nothing)
+        if (! readUserPreset (name, userValues)) userValues.clear();
+        userValuesFor = name;
+    }
+    if (userValues.empty()) return false;
+    for (const auto& [id, v] : userValues)
         if (auto* prm = state.getParameter (id))
             if (std::abs (prm->getValue() - prm->convertTo0to1 (v)) > 0.002f)
                 return false;
@@ -239,6 +402,7 @@ cushion::Params CushionProcessor::readParams() const
     p.tone = 0.5f + 0.5f * pTone->load();
     p.seed = (uint32_t) juce::roundToInt (pSeed->load());
     p.air = pAir->load();
+    p.output = pOutput->load();
     return p;
 }
 
@@ -261,6 +425,8 @@ void CushionProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     conv.reset();
     fadeStep = 1.0f / (0.06f * (float) sampleRate);
     mixNow = last.mix;
+    outNow = juce::Decibels::decibelsToGain (juce::jlimit (-12.0f, 12.0f, pOutput->load()));
+    outGlide = cushion::detail::glide (0.015f, (float) sampleRate);
     const int ir = engineIr();
     liveGain = 1;                       // (an IR not yet rendered at this rate: the crossfade waits for it)
     irGain = 0;
@@ -313,8 +479,9 @@ void CushionProcessor::processChunk (float* L, float* R, const float* inR, int n
     const float mixTarget = last.mix;
     if (mixTarget <= 0.0005f && mixNow <= 0.0005f)
     {
-        // MIX 0: the input untouched, nothing computed
+        // MIX 0: the input, nothing computed (at OUTPUT's level)
         if (R != inR) std::copy (inR, inR + n, R);
+        applyOutput (L, R, n);
         return;
     }
 
@@ -380,6 +547,24 @@ void CushionProcessor::processChunk (float* L, float* R, const float* inR, int n
     }
     irGain = x;
     liveGain = 1.0f - x;
+    applyOutput (L, R, n);
+}
+
+// OUTPUT: the whole output's level, smoothed (15 ms), as the core does it
+void CushionProcessor::applyOutput (float* L, float* R, int n)
+{
+    const float db = juce::jlimit (-12.0f, 12.0f, pOutput->load());
+    const float target = std::abs (db) < 0.005f ? 1.0f : juce::Decibels::decibelsToGain (db);   // (0 dB: exactly 1)
+    if (! cushion::Reverb::differs (outNow, target) && ! cushion::Reverb::differs (target, 1.0f)) return;
+    for (int i = 0; i < n; ++i)
+    {
+        outNow += outGlide * (target - outNow);
+        L[i] *= outNow;
+        R[i] *= outNow;
+    }
+    // (a one-pole glide in floats stalls short of its target, here about 4e-5 short: at 1e-4, a thousandth of a
+    // dB, it lands, so 0 dB is exactly 1 again)
+    if (std::abs (outNow - target) < 1e-4f) outNow = target;
 }
 
 juce::AudioProcessorEditor* CushionProcessor::createEditor()
@@ -395,7 +580,13 @@ void CushionProcessor::getStateInformation (juce::MemoryBlock& dest)
 void CushionProcessor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
-        if (xml->hasTagName (state.state.getType())) state.replaceState (juce::ValueTree::fromXml (*xml));
+        if (xml->hasTagName (state.state.getType()))
+        {
+            state.replaceState (juce::ValueTree::fromXml (*xml));
+            // (a session from before OUTPUT existed: it opens at 0 dB, as loud as it was saved)
+            if (xml->getChildByAttribute ("id", "output") == nullptr)
+                if (auto* prm = state.getParameter ("output")) prm->setValueNotifyingHost (prm->convertTo0to1 (0.0f));
+        }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
