@@ -711,6 +711,12 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
 {
     juce::ScopedNoDenormals noDenormals;
     takes.addMidi(midi);   // the MIDI as it arrived, for Keep
+    if (auto* ph = getPlayHead())   // the host's tempo, so a kept take.mid opens in the DAW where it was played
+        if (const auto pos = ph->getPosition())
+        {
+            if (const auto bpm = pos->getBpm()) takes.setTempo(*bpm);
+            if (const auto sig = pos->getTimeSignature()) takes.setMeter(sig->numerator, sig->denominator);
+        }
     voiceMidi.clear();
     const int   voicePitchMode = pVoicePitch != nullptr ? (int) std::lround(pVoicePitch->load()) : 0;
     const float pbRange = juce::jmax(1.0f, pNonMPEPBRangeRaw != nullptr ? pNonMPEPBRangeRaw->load() : 2.0f);
