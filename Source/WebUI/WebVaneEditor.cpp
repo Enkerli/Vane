@@ -348,7 +348,13 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
             owner->proc.keepTake (secs);
         })
         .withEventListener ("requestTakes", [owner] (const Array<var>&) {
-            owner->webView.emitEventIfBrowserIsVisible ("takes", makeObj ({ { "takes", vane::TakeKeeper::list() } }));
+            // "share": the take's button saves a copy (iPad: Files sees neither the AUv3's folder nor, in AUM, the app's)
+           #if JUCE_IOS
+            const bool share = true;
+           #else
+            const bool share = false;
+           #endif
+            owner->webView.emitEventIfBrowserIsVisible ("takes", makeObj ({ { "takes", vane::TakeKeeper::list() }, { "share", share } }));
         })
         .withEventListener ("openTake", [owner] (const Array<var>& a) {
             if (a.isEmpty()) return;
@@ -366,7 +372,33 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
         .withEventListener ("revealTake", [owner] (const Array<var>& a) {
             if (a.isEmpty()) return;
             const juce::File d (a[0]["path"].toString());
-            if (d.isDirectory()) d.getChildFile ("take.wav").revealToUser();
+            if (! d.isDirectory() || d.getParentDirectory() != vane::TakeKeeper::takesFolder()) return;
+           #if JUCE_IOS
+            // A copy saved where the person picks (Files, iCloud, another app's folder): the take's
+            // folder zipped, as "<take>.zip". Tapping it in Files opens the folder again.
+            const auto zip = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (d.getFileName() + ".zip");
+            {
+                juce::ZipFile::Builder b;
+                for (auto& f : d.findChildFiles (juce::File::findFiles, true))
+                    b.addFile (f, 6, d.getFileName() + "/" + f.getRelativePathFrom (d).replaceCharacter ('\\', '/'));
+                zip.deleteFile();
+                juce::FileOutputStream out (zip);
+                if (! out.openedOk() || ! b.writeToStream (out, nullptr)) {
+                    owner->webView.emitEventIfBrowserIsVisible ("takeSaved", makeObj ({ { "ok", false } }));
+                    return;
+                }
+            }
+            owner->fileChooser = std::make_unique<juce::FileChooser> ("Save the take", zip, "*.zip", true, false, owner);
+            owner->fileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                [owner, zip] (const juce::FileChooser& fc) {
+                    const bool ok = ! fc.getURLResult().isEmpty();
+                    zip.deleteFile();
+                    owner->webView.emitEventIfBrowserIsVisible ("takeSaved", makeObj ({ { "ok", ok }, { "cancelled", ! ok } }));
+                    owner->fileChooser.reset();
+                });
+           #else
+            d.getChildFile ("take.wav").revealToUser();
+           #endif
         })
         // Portable text export/import of the CURRENT patch (full APVTS state).
         .withEventListener ("requestExport", [owner] (const Array<var>&) {
