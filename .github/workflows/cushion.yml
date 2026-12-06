@@ -21,7 +21,9 @@ jobs:
       - name: Tests
         run: ctest --test-dir Cushion/build --output-on-failure
       - name: Measurements (against the references)
-        run: Cushion/build/cushion-measure
+        run: |
+          Cushion/build/cushion-measure
+          Cushion/build/cushion-measure --loudness
 
   plugin-linux:
     runs-on: ubuntu-latest
@@ -35,16 +37,19 @@ jobs:
       - name: Build the plugin (VST3, LV2) and the host check
         run: |
           cmake -S Cushion -B Cushion/build-plugin -G Ninja -DCMAKE_BUILD_TYPE=Release -DCUSHION_PLUGIN=ON -DENKERLI_INSTALL_PLUGINS=OFF
-          cmake --build Cushion/build-plugin --target Cushion_VST3 Cushion_LV2 cushion-hostcheck cushion-snapshot
+          cmake --build Cushion/build-plugin --target Cushion_VST3 Cushion_LV2 cushion-hostcheck cushion-snapshot cushion-presetcheck
       - name: Load it as a host would
         run: |
           H=Cushion/build-plugin/cushion-hostcheck_artefacts/Release/cushion-hostcheck
           xvfb-run -a $H Cushion/build-plugin/Cushion_artefacts/Release/VST3/Cushion.vst3
           xvfb-run -a $H Cushion/build-plugin/Cushion_artefacts/Release/LV2/Cushion.lv2
+      - name: The user's presets (save, recall, save over, delete, in a temporary folder)
+        run: xvfb-run -a Cushion/build-plugin/cushion-presetcheck_artefacts/Release/cushion-presetcheck
       - name: Draw the panel
         run: |
           xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot cushion-panel.png 2
           xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot cushion-panel-dark.png 2 look=dark
+          xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot cushion-panel-save.png 2 dialog=save
       - uses: actions/upload-artifact@v4
         with:
           name: cushion-panel

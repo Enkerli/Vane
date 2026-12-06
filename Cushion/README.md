@@ -46,7 +46,7 @@ The knobs sit in four groups by what they change:
 - REFLECTIONS: the first 90 ms;
 - SPACE: how the tail moves and spreads.
 
-Mix has its own big knob. Two displays show the room the knobs made:
+Mix has its own big knob, and Output its own smaller one under it. Two displays show the room the knobs made:
 - **Decay across frequency**: the room's decay time from 60 Hz to 16 kHz (blue), computed from the filters actually
   built, against what Decay, Low Decay, Warmth and Air Decay aim at (amber dots). **Drag a dot** up or down to set
   that band's decay: LOWS sets Low Decay, MIDS sets Decay, HIGHS sets Warmth (the air follows), AIR sets Air Decay.
@@ -57,7 +57,7 @@ Mix has its own big knob. Two displays show the room the knobs made:
 **Engine** (top right, beside Look) plays Cushion live, or one of the impulse responses it was measured against
 (below, "Listening to the impulse responses"), by convolution, so they can be compared by ear on the same track. Each
 IR is brought to the energy of Cushion's own, so a switch compares rooms, not levels; a switch crossfades. With an IR,
-Mix, Pre-delay, Width and Tone act as they do live; the knobs that shape the room are shown faint, and the displays
+Mix, Pre-delay, Width, Tone and Output act as they do live; the knobs that shape the room are shown faint, and the displays
 show the IR: its decay per octave (T30, measured) and its first 150 ms.
 
 ![Engine: an impulse response (Vane's Room)](docs/media/panel-ir.png)
@@ -79,15 +79,39 @@ for fine steps. The window scales from 75% to 150%. DESIGN.md, "The panel", has 
 | Diffusion | 0–100% (60) | the reflections smeared (0: distinct; 100: soft bursts) |
 | Pre-delay | 0–60 ms (6) | before the reflections and the tail |
 | Motion | 0–100% (35) | the tail's mixing turns slowly (no pitch change on a held note) |
-| Width | 0–100% (80) | the wet's stereo width |
+| Width | 0–200% (80) | the wet's stereo width: 0 mono, 100 as the room made it, over 100 wider still (mid/side: the side raised, the mono sum unchanged) |
 | Tone | −1 to +1 (0) | the wet's tilt, darker to brighter |
 | Room | 1–64 (1) | another room of the same kind: other reflection times, delays and signs |
 | Engine | Cushion (live), or an IR | the live reverb, or a reference impulse response played by convolution |
+| Output | −12 to +12 dB (+1.5) | the whole output's level, after Mix: makeup for the equal-power mix (below) |
+
+**Output.** Mixing at equal power, the dry loses 1.5 dB at Mix 30%, and the wet that replaces it is 4–5 LU quieter
+than the dry (its highs die early, and loudness weighs the highs), so at 0 dB Cushion measures 0.3–1.0 LU softer
+than the dry sound. Output's default, +1.5 dB, makes up for it: the default room measures +0.5 to +1.2 LU against
+the dry (`cushion-measure --loudness`, DESIGN.md "Loudness"). Each preset carries its own Output. A session saved
+before Output existed opens at 0 dB, as loud as it was.
 
 **Presets.** Ten factory presets (`Source/Presets.h`): rooms of the same kind, from a practice booth to a softened
 chapel, and a few uses (Section glue, Soloist's halo, a send version of the default, all wet). A host's preset menu
 lists them (they are the plugin's programs), and so does the panel's PRESET menu, which says "(edited)" once a knob
-has moved. Each sets every knob, MIX included, and the live engine. They are starting points, not yet judged by ear.
+has moved. Each sets every knob, Mix and Output included, and the live engine. They are starting points, not yet
+judged by ear.
+
+**Your own presets.** The same PRESET menu lists yours under the factory ones, and saves them: **Save as...** (a name;
+a name already taken asks before it overwrites), **Save over "name"** (the one chosen last), **Delete "name"...**
+(asks first), and **Show the presets' folder** (not on iPadOS). Each is a small XML file, `<name>.cushionpreset`, with
+every parameter's value:
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/Cushion/Presets` |
+| iPadOS | `Library/Application Support/Cushion/Presets` inside the container (the app's and the AUv3's are separate) |
+| Linux | `$XDG_DATA_HOME/Cushion/Presets` (`~/.local/share/Cushion/Presets`) |
+| Windows | `%APPDATA%\Cushion\Presets` |
+
+Copy a file to another machine's folder and it appears in the menu. A session remembers which of yours it was on. A
+host's own presets (Logic's, AUM's, a DAW's) save the whole state as before; the host's program list stays the ten
+factory presets.
 
 Any knob can move while the sound plays, by hand or by automation, without a click or a zipper: gains and decay times
 glide, the reflections and the pre-delay crossfade to their new pattern, Size glides the delay lengths (the tail
@@ -193,6 +217,6 @@ files, 3.5 s at 48 kHz, for any other convolution reverb:
 | `Source/References.h` | the reference impulse responses (Cushion's variants, Vane's Room, Schroeder's, noise) |
 | `cli/cushion_measure.cpp` | measurements, sweeps, impulse responses |
 | `tests/cushion_tests.cpp` | the core's checks |
-| `Plugin/` | the JUCE plugin (`CushionProcessor`), its panel (`CushionEditor`), its CMake (`Plugin.cmake`), the host check, the snapshot tool |
+| `Plugin/` | the JUCE plugin (`CushionProcessor`), its panel (`CushionEditor`), its CMake (`Plugin.cmake`), the host check, the snapshot tool, the user presets' check (`cushion-presetcheck`) |
 | `docs/` | LITERATURE.md, DESIGN.md, and `media/` (the panel's snapshots) |
 | `Assets/icon/` | the icon (SVG, in the music-suite family) and the PNGs the plugin and the iPadOS app use |

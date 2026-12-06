@@ -1,5 +1,5 @@
 #pragma once
-// Cushion's panel. Four groups of knobs (ROOM, DECAY, REFLECTIONS, SPACE) and MIX, two displays that show what
+// Cushion's panel. Four groups of knobs (ROOM, DECAY, REFLECTIONS, SPACE), MIX and OUTPUT, two displays that show what
 // the knobs did to the room (the decay time across frequency; the early reflections and when the tail
 // starts), and a line at the bottom that says what the control under the pointer does.
 //
@@ -106,6 +106,45 @@ private:
 };
 } // namespace cushionui
 
+namespace cushionui
+{
+// A question over the panel (SAVE AS's name, "save over?", "delete?"): the panel dimmed behind it, a raised card
+// with a title, a line, an optional name field, and two buttons. A child of the panel, not a window of its own,
+// so it shows the same in every host and on the iPad. Return answers yes, Escape no.
+class Dialog final : public juce::Component
+{
+public:
+    Dialog (const Palette&, const juce::String& title, const juce::String& message, const juce::String& yes,
+            bool withName, const juce::String& name);
+    std::function<void (bool yes, juce::String name)> onDone;   // (called once; the dialog may be deleted in it)
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void mouseDown (const juce::MouseEvent&) override {}         // (the panel behind takes no clicks)
+    void focus();
+private:
+    void finish (bool yes);
+    const Palette& p;
+    juce::String title, message;
+    juce::TextEditor name;
+    bool withName;
+    juce::TextButton yesButton, noButton;
+    juce::Rectangle<int> card;
+};
+
+// the PRESET menu: its items are made again each time it opens (the user's presets may have changed on disk)
+class PresetBox final : public juce::ComboBox
+{
+public:
+    std::function<void()> beforeOpening;
+    void showPopup() override
+    {
+        if (beforeOpening) beforeOpening();
+        juce::ComboBox::showPopup();
+    }
+};
+} // namespace cushionui
+
 class CushionEditor final : public juce::AudioProcessorEditor, private juce::Timer,
                             private juce::DarkModeSettingListener
 {
@@ -119,6 +158,8 @@ public:
     // LOOK, as the button sets it; remember = false shows it without touching the saved preference
     // (cushion-snapshot draws both looks this way)
     void setTheme (cushionui::Theme, bool remember);
+    // (cushion-snapshot) the SAVE AS dialog, open over the panel
+    void openSaveDialog() { askName(); }
 
 private:
     struct Knob
@@ -146,14 +187,26 @@ private:
     std::vector<std::unique_ptr<Knob>> knobs;
     std::vector<Group> groups;
     Knob* mix = nullptr;
+    Knob* output = nullptr;
     cushionui::DecayView decayView;
     cushionui::ReflectionsView reflectionsView;
     juce::Label hint;
     juce::String idleHint;
     juce::TextButton lookButton;
     juce::ComboBox engineBox;
-    juce::ComboBox presetBox;         // the factory presets (Source/Presets.h)
+    cushionui::PresetBox presetBox;   // the factory presets (Source/Presets.h), the user's, and save / delete
     void showPreset();                // its text: the preset, and "(edited)" once a knob has moved
+    void fillPresetMenu();
+    void presetChosen (int id);
+    void askName();                   // SAVE AS: a name, then (if it is taken) whether to overwrite
+    void confirm (const juce::String& title, const juce::String& message, const juce::String& yes,
+                  std::function<void()> then);
+    void saveAs (const juce::String& name);
+    void ask (const juce::String& title, const juce::String& message, const juce::String& yes, bool withName,
+              const juce::String& name, std::function<void (juce::String)> then);   // then: on yes, the name
+    std::unique_ptr<cushionui::Dialog> dialog;
+    juce::StringArray userNames;      // the menu's user presets, as it was last filled
+    enum { kUserBase = 1000, kSaveAs = 2001, kSaveOver, kDelete, kShowFolder };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> engineAttachment;
     int shownEngine = -2;             // the engine the displays show (-1 live, else the IR; -2 not yet)
     bool shownIrReady = false;

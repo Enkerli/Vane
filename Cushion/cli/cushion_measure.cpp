@@ -1,12 +1,14 @@
 // cushion-measure: Cushion's impulse responses measured against two reference reverbs and a noise control.
 //   cushion-measure [--wav DIR] [--fs 48000]     the candidates, measured (and written as impulse responses)
 //   cushion-measure --sweep                      the steps that chose the voicing (docs/DESIGN.md)
+//   cushion-measure --loudness                   each preset's loudness against the dry sound (BS.1770 LUFS)
 // For each reverb: the decay time per octave band (T30) against the target, EDT in the mids, when the echo
 // density reaches 0.3, 0.7 and 0.95 (Abel & Huang), ringing (spectral bins > 10 dB over their neighbourhood, per
 // 10,000: noise 0.45), the tail's left/right correlation, and a 440 Hz sine's pitch spread. --wav writes each
 // impulse response (stereo, 32-bit float) into DIR, to hear or load into a convolution reverb.
 #include "Analysis.h"
 #include "CushionReverb.h"
+#include "Presets.h"
 #include "References.h"           // the references: Vane's Room, Schroeder's, noise
 
 #include <cstdio>
@@ -112,6 +114,7 @@ Sum measureOnce (Params p, const Design& d, double fs, bool sine)
     r.setDesign (d);
     r.prepare (fs);
     p.mix = 1;
+    p.output = 0;
     r.setParams (p); r.reset();
     const size_t n = (size_t) (3.0 * fs);
     std::vector<float> in (n, 0.0f), L (n), R (n);
@@ -155,6 +158,49 @@ void summary (const std::string& name, Params p, const Design& d, double fs, boo
 }
 } // namespace
 
+// --loudness: for each preset and each test signal, the output's integrated loudness against the dry signal's
+// (LU; 0 is as loud): at OUTPUT 0 dB (the equal-power mix alone), at the preset's OUTPUT, and the wet alone
+// (MIX 100%, OUTPUT 0 dB). docs/DESIGN.md, "Loudness"
+void loudnessReport (double fs)
+{
+    const char* sigs[] = { "pink noise", "short notes", "legato" };
+    std::vector<float> src[3];
+    double dry[3];
+    for (int k = 0; k < 3; ++k)
+    {
+        src[k] = analysis::loudnessSignal (k, fs, 10.0);
+        dry[k] = analysis::lufs (src[k], src[k], fs);
+    }
+    auto run = [&] (Params p, int k) {
+        Reverb r; r.prepare (fs); r.setParams (p); r.reset();
+        std::vector<float> L (src[k].size()), R (src[k].size());
+        for (size_t s = 0; s < L.size(); s += 256)
+        {
+            const int n = (int) std::min ((size_t) 256, L.size() - s);
+            r.process (src[k].data() + s, src[k].data() + s, L.data() + s, R.data() + s, n);
+        }
+        return analysis::lufs (L, R, fs) - dry[k];
+    };
+    std::printf ("cushion-measure --loudness, %.0f Hz: the output's loudness against the dry signal's (LU)\n", fs);
+    std::printf ("  dry: %s %.1f LUFS, %s %.1f, %s %.1f\n", sigs[0], dry[0], sigs[1], dry[1], sigs[2], dry[2]);
+    std::printf ("  %-24s %5s %7s | %-17s | %-17s | %-17s\n", "", "mix", "output", "at 0 dB", "at its output", "wet alone");
+    std::printf ("  %-24s %5s %7s | %5s %5s %5s | %5s %5s %5s | %5s %5s %5s\n", "", "", "", "noise", "notes", "leg.",
+                 "noise", "notes", "leg.", "noise", "notes", "leg.");
+    for (const auto& pr : presets::kAll)
+    {
+        std::printf ("  %-24s %4.0f%% %+5.1f dB", pr.name, 100 * pr.p.mix, pr.p.output);
+        Params flat = pr.p; flat.output = 0;
+        Params wet = flat; wet.mix = 1;
+        std::printf (" |");
+        for (int k = 0; k < 3; ++k) std::printf (" %+5.1f", run (flat, k));
+        std::printf (" |");
+        for (int k = 0; k < 3; ++k) std::printf (" %+5.1f", run (pr.p, k));
+        std::printf (" |");
+        for (int k = 0; k < 3; ++k) std::printf (" %+5.1f", run (wet, k));
+        std::printf ("\n");
+    }
+}
+
 int main (int argc, char** argv)
 {
 #if defined(__SSE__) || defined(__x86_64__)
@@ -162,13 +208,16 @@ int main (int argc, char** argv)
 #endif
     double fs = 48000;
     std::string wavDir;
-    bool sweep = false;
+    bool sweep = false, loudness = false;
     for (int i = 1; i < argc; ++i)
     {
         if (! std::strcmp (argv[i], "--sweep")) sweep = true;
+        if (! std::strcmp (argv[i], "--loudness")) loudness = true;
         if (! std::strcmp (argv[i], "--wav") && i + 1 < argc) wavDir = argv[++i];
         else if (! std::strcmp (argv[i], "--fs") && i + 1 < argc) fs = std::atof (argv[++i]);
     }
+
+    if (loudness) { loudnessReport (fs); return 0; }
 
     // --sweep: the steps that chose the voicing, in order (docs/DESIGN.md, "How the voicing was chosen").
     // Each line is averaged over six seeds: six rooms of the kind.

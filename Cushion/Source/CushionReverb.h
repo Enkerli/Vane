@@ -20,7 +20,7 @@
 //                               rotations (MOTION), so the network's modes move without any delay length
 //                               changing: no pitch wobble on a tuned chord.
 //
-//   out = dry and wet, equal power (MIX); WIDTH and TONE on the wet only.
+//   out = dry and wet, equal power (MIX); WIDTH and TONE on the wet only; then OUTPUT, the whole output's level.
 //
 // No JUCE dependency; allocation only in prepare(); process() is real-time safe.
 #include <algorithm>
@@ -47,9 +47,14 @@ struct Params
     float diffusion = 0.6f;   // 0..1: the reflections smeared (0: distinct taps; 1: soft bursts)
     float predelay = 6.0f;    // ms, 0..60
     float motion = 0.35f;     // 0..1: how much the late mixing turns (0: a fixed network)
-    float width = 0.8f;       // 0..1: the wet's stereo width (0 mono)
+    float width = 0.8f;       // 0..2: the wet's stereo width (0 mono, 1 as the room made it; over 1 its side is
+                              // raised, mid/side: the mono sum of left and right doesn't change)
     float tone = 0.5f;        // 0..1: the wet's tilt, darker to brighter (0.5 flat)
     uint32_t seed = 1;        // another room of the same kind: other reflection times, delays, signs
+    float output = 1.5f;      // dB, -12 .. +12: the whole output's level, after MIX. At equal power the dry loses
+                              // 1.5 dB at MIX 30% and the wet is quieter than the dry it replaces (~4-5 dB, LUFS),
+                              // so the default makes up for it: the default room is no quieter than the dry sound
+                              // (docs/DESIGN.md, "Loudness")
 };
 
 // The four decay times (s) the knobs ask for: lows, mids, highs (~3 kHz), air (~10 kHz); and back, from the
@@ -212,7 +217,8 @@ inline float glide (float seconds, float fs, int every = 1)
 inline float rise (float x) { return 0.5f - 0.5f * std::cos (3.14159265f * std::clamp (x, 0.0f, 1.0f)); }
 } // namespace detail
 
-// WIDTH and TONE on a wet signal, each smoothed (no step when a knob moves). TONE is a tilt: the signal plus a
+// WIDTH and TONE on a wet signal, each smoothed (no step when a knob moves). WIDTH scales the side (L - R) and
+// leaves the mid (L + R) alone: 0 mono, 1 untouched, 2 the side doubled; the mono sum is the same at every WIDTH. TONE is a tilt: the signal plus a
 // share of its lows (below 250 Hz, a one-pole lowpass) and of its highs (above 2.5 kHz, what a one-pole lowpass
 // leaves): fixed filters, moving gains, so a sweep never changes a filter's coefficients. The live reverb's wet
 // goes through one; so does the impulse responses' (the plugin's IR mode), so the knobs act the same on both.
@@ -229,7 +235,7 @@ public:
     }
     void set (float width, float tone)
     {
-        widthT = std::clamp (width, 0.0f, 1.0f);
+        widthT = std::clamp (width, 0.0f, 2.0f);
         const float t = (std::clamp (tone, 0.0f, 1.0f) - 0.5f) * 2.0f;             // -1 .. 1: up to 6 dB of tilt
         lowT = std::pow (10.0f, -3.0f * t / 20.0f) - 1.0f;                           // 3 dB at 250 Hz, the other way
         highT = std::pow (10.0f, 6.0f * t / 20.0f) - 1.0f;                           // 6 dB at 2.5 kHz
@@ -379,6 +385,7 @@ public:
         for (int g = 0; g < kGroups; ++g) lpA[g] = lpAT[g];
         colour.snap();
         mixNow = mixTarget;
+        outNow = outTarget;
         motionNow = motionT;
         turn (n, false);
         sizeDirty = false;
@@ -397,11 +404,13 @@ public:
         q.diffusion = std::clamp (q.diffusion, 0.0f, 1.0f);
         q.predelay = std::clamp (q.predelay, 0.0f, 60.0f);
         q.motion = std::clamp (q.motion, 0.0f, 1.0f);
-        q.width = std::clamp (q.width, 0.0f, 1.0f);
+        q.width = std::clamp (q.width, 0.0f, 2.0f);
+        q.output = std::clamp (q.output, -12.0f, 12.0f);
         q.tone = std::clamp (q.tone, 0.0f, 1.0f);
         if (differs (q.size, p.size)) sizeDirty = true;
         p = q;
         mixTarget = q.mix;
+        outTarget = std::fabs (q.output) < 0.005f ? 1.0f : std::pow (10.0f, q.output / 20.0f);   // (0 dB: exactly 1)
 
         // the tail's four decay times (log seconds: a glide in proportion)
         const auto t = decayTimesOf (q);
@@ -422,6 +431,14 @@ public:
 
     const Params& params() const { return p; }
 
+    // OUTPUT's gain, a step toward its target (a one-pole glide in floats stalls a few 1e-5 short: within 1e-4, a
+    // thousandth of a dB, it lands, so 0 dB is exactly 1 again)
+    void glideOut()
+    {
+        outNow += kGain * (outTarget - outNow);
+        if (std::fabs (outTarget - outNow) < 1e-4f) outNow = outTarget;
+    }
+
     // exactly different (a knob that moved at all), said without == on floats
     static bool differs (float a, float b) { return a < b || a > b; }
     static bool differs (const Params& a, const Params& b)
@@ -429,7 +446,8 @@ public:
         return differs (a.mix, b.mix) || differs (a.size, b.size) || differs (a.decay, b.decay) || differs (a.low, b.low)
             || differs (a.warmth, b.warmth) || differs (a.air, b.air) || differs (a.early, b.early)
             || differs (a.diffusion, b.diffusion) || differs (a.predelay, b.predelay) || differs (a.motion, b.motion)
-            || differs (a.width, b.width) || differs (a.tone, b.tone) || a.seed != b.seed;
+            || differs (a.width, b.width) || differs (a.tone, b.tone) || a.seed != b.seed
+            || differs (a.output, b.output);
     }
     bool active() const { return mixTarget > 0.0005f || mixNow > 0.0005f; }
 
@@ -440,12 +458,21 @@ public:
         tLow = t.low; tMid = t.mid; tHigh = t.high; tAir = t.air;
     }
 
-    /** In place or not; inR/outR may be null (mono). Mix 0 passes the input untouched and computes nothing. */
+    /** In place or not; inR/outR may be null (mono). Mix 0 computes no reverb: the input passes at OUTPUT's level
+        (untouched at 0 dB). */
     void process (const float* inL, const float* inR, float* outL, float* outR, int n)
     {
         if (! active())
         {
-            for (int i = 0; i < n; ++i) { outL[i] = inL[i]; if (outR) outR[i] = inR ? inR[i] : inL[i]; }
+            const bool unity = ! differs (outTarget, 1.0f) && ! differs (outNow, 1.0f);
+            for (int i = 0; i < n; ++i)
+            {
+                const float xL = inL[i], xR = inR ? inR[i] : inL[i];
+                if (unity) { outL[i] = xL; if (outR) outR[i] = xR; continue; }
+                glideOut();
+                outL[i] = outNow * xL;
+                if (outR) outR[i] = outNow * xR;
+            }
             return;
         }
         update();
@@ -455,13 +482,14 @@ public:
             float wL, wR;
             wet (xL, xR, wL, wR);
             mixNow += 0.0015f * (mixTarget - mixNow);
-            const float dry = std::sqrt (1.0f - mixNow), wt = std::sqrt (mixNow);
+            glideOut();
+            const float dry = outNow * std::sqrt (1.0f - mixNow), wt = outNow * std::sqrt (mixNow);
             outL[i] = dry * xL + wt * wL;
             if (outR) outR[i] = dry * xR + wt * wR;
         }
     }
 
-    /** The wet only (WIDTH and TONE applied; MIX ignored): for a host that mixes it itself (the plugin, which
+    /** The wet only (WIDTH and TONE applied; MIX and OUTPUT ignored): for a host that mixes it itself (the plugin, which
         crossfades it with its impulse responses). inR may be null (mono in). */
     void processWet (const float* inL, const float* inR, float* wetL, float* wetR, int n)
     {
@@ -937,6 +965,7 @@ private:
     float lpA[kGroups] {}, lpAT[kGroups] {}, apG = 0, apGT = 0, erGain = 0.35f, erGainT = 0.35f;
     float motionNow = 0, motionT = 0, lateNow = 3.0f;
     float mixNow = 0, mixTarget = 0.3f, kDenormal = 1e-20f;
+    float outNow = 1, outTarget = 1;
     uint32_t tick = 0;
 };
 

@@ -11,10 +11,15 @@
 //     neighbourhood's mean is exponential: P(> 10 dB) = exp(-10), 0.45 in 10,000. A mode that rings out (a
 //     "metallic" one) is such a bin, again and again;
 //   - pitch spread: a steady sine through the reverb, the share of the output's energy farther than 2 Hz
-//     from it (a modulated reverb smears a tuned note's pitch).
+//     from it (a modulated reverb smears a tuned note's pitch);
+//   - loudness: integrated loudness (ITU-R BS.1770-4: K-weighted, 400 ms blocks, gated at -70 LUFS and 10 LU
+//     under the mean), of the dry signal against what comes out, on three test signals (pink noise; a line of
+//     short horn-like notes with gaps; the same line legato).
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
+#include <random>
 #include <vector>
 
 namespace cushion::analysis
@@ -226,6 +231,86 @@ inline double clickPeakDb (const std::vector<float>& x, double fs, size_t from =
     }
     const double mean = windows ? total / (double) windows : 0.0;
     return 10 * std::log10 (std::max (peak, 1e-30) / std::max (mean, 1e-30));
+}
+
+// Integrated loudness (LUFS) of a stereo signal, BS.1770-4: the K-weighting (a high shelf, +4 dB above ~1.7 kHz,
+// and a high-pass at ~38 Hz, from the standard's analog prototypes at any rate), mean square per 400 ms block
+// (75% overlap), the blocks gated absolutely (-70 LUFS) and relatively (10 LU under the gated mean)
+inline double lufs (const std::vector<float>& L, const std::vector<float>& R, double fs)
+{
+    struct Bq { double b0, b1, b2, a1, a2, z1 = 0, z2 = 0;
+                double run (double x) { const double y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; } };
+    const double pi = 3.14159265358979323846;
+    Bq shelf, hp;
+    {
+        const double K = std::tan (pi * 1681.9744509555319 / fs), Q = 0.7071752369554193;
+        const double Vh = std::pow (10.0, 3.99984385397 / 20.0), Vb = std::pow (Vh, 0.4996667741545416);
+        const double a0 = 1 + K / Q + K * K;
+        shelf = { (Vh + Vb * K / Q + K * K) / a0, 2 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0,
+                  2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0 };
+    }
+    {
+        const double K = std::tan (pi * 38.13547087613982 / fs), Q = 0.5003270373253953;
+        const double a0 = 1 + K / Q + K * K;
+        hp = { 1, -2, 1, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0 };
+    }
+    Bq ch[2][2] = { { shelf, hp }, { shelf, hp } };
+    std::vector<double> e (L.size());
+    for (size_t i = 0; i < L.size(); ++i)
+    {
+        const double l = ch[0][1].run (ch[0][0].run (L[i])), r = ch[1][1].run (ch[1][0].run (R[i]));
+        e[i] = l * l + r * r;
+    }
+    const size_t blk = (size_t) (0.4 * fs), hop = blk / 4;
+    std::vector<double> blocks;
+    for (size_t s = 0; s + blk <= e.size(); s += hop)
+    {
+        double a = 0;
+        for (size_t j = s; j < s + blk; ++j) a += e[j];
+        blocks.push_back (a / (double) blk);
+    }
+    auto lu = [] (double z) { return -0.691 + 10 * std::log10 (z + 1e-30); };
+    auto gatedMean = [&] (double gate) {
+        double sum = 0; int n = 0;
+        for (double z : blocks) if (lu (z) > gate) { sum += z; ++n; }
+        return n ? sum / n : 1e-30;
+    };
+    const double relative = lu (gatedMean (-70.0)) - 10.0;
+    return lu (gatedMean (relative));
+}
+
+// The loudness tests' signals, mono, about -15 to -18 LUFS: 0 pink noise; 1 a line of eight horn-like notes
+// (a sawtooth's first eleven harmonics, 220 to 330 Hz), 250 ms each with 150 ms gaps; 2 the same line legato
+inline std::vector<float> loudnessSignal (int kind, double fs, double seconds)
+{
+    std::vector<float> x ((size_t) (seconds * fs));
+    if (kind == 0)
+    {
+        std::mt19937 g (3);
+        std::normal_distribution<float> nd;
+        float b0 = 0, b1 = 0, b2 = 0;   // (Paul Kellett's economy pink filter)
+        for (auto& v : x)
+        {
+            const float w = nd (g);
+            b0 = 0.99765f * b0 + w * 0.0990460f; b1 = 0.96300f * b1 + w * 0.2965164f; b2 = 0.57000f * b2 + w * 1.0526913f;
+            v = 0.05f * (b0 + b1 + b2 + w * 0.1848f);
+        }
+        return x;
+    }
+    const double notes[] = { 220, 247, 262, 294, 330, 294, 262, 247 }, on = kind == 1 ? 0.25 : 0.4;
+    double ph = 0;
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = (double) i / fs;
+        const int k = (int) (t / 0.4);
+        const double tt = t - k * 0.4;
+        const double env = tt < on ? std::min (1.0, tt / 0.02) * std::min (1.0, (on - tt) / 0.03) : 0.0;
+        ph += notes[k % 8] / fs;
+        double s = 0;
+        for (int h = 1; h < 12; ++h) s += std::sin (2 * 3.14159265358979323846 * h * ph) / h;
+        x[i] = (float) (0.15 * env * s);
+    }
+    return x;
 }
 
 } // namespace cushion::analysis

@@ -128,3 +128,10 @@ target_sources(cushion-snapshot PRIVATE Plugin/Snapshot.cpp Plugin/CushionProces
 target_include_directories(cushion-snapshot PRIVATE Plugin)
 target_compile_definitions(cushion-snapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(cushion-snapshot PRIVATE cushion_core juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
+
+# cushion-presetcheck: the user's presets (save, recall, save over, delete), in a temporary folder (Plugin/PresetCheck.cpp)
+juce_add_console_app(cushion-presetcheck PRODUCT_NAME "cushion-presetcheck")
+target_sources(cushion-presetcheck PRIVATE Plugin/PresetCheck.cpp Plugin/CushionProcessor.cpp Plugin/CushionEditor.cpp)
+target_include_directories(cushion-presetcheck PRIVATE Plugin)
+target_compile_definitions(cushion-presetcheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(cushion-presetcheck PRIVATE cushion_core juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)

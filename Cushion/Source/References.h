@@ -101,6 +101,7 @@ inline Process make (int kind, double fs, Params base = {})
     auto cushion = [fs] (Params p, Design d = {}) {
         auto r = std::make_shared<Reverb>();
         p.mix = 1.0f;
+        p.output = 0.0f;   // (measured at unity: the room's own level)
         r->setDesign (d);
         r->prepare (fs); r->setParams (p); r->reset();
         return Process ([r] (const float* a, const float* b, float* l, float* rr, int n) { r->process (a, b, l, rr, n); });
@@ -169,6 +170,6 @@ inline bool render (int kind, double fs, size_t n, std::vector<float>& L, std::v
 
 // For the plugin's IR mode: the plugin adds PRE-DELAY, WIDTH and TONE itself, so Cushion's variants are
 // rendered with none (pre-delay 0, full width, flat), and its knobs then act on every IR as on the live reverb
-inline Params forIrMode() { Params p; p.predelay = 0; p.width = 1; p.tone = 0.5f; return p; }
+inline Params forIrMode() { Params p; p.predelay = 0; p.width = 1; p.tone = 0.5f; p.output = 0; return p; }
 
 } // namespace cushion::refs

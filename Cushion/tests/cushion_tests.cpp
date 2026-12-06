@@ -41,13 +41,75 @@ static std::vector<float> impulse (const Params& p, double seconds, std::vector<
 static void bypass()
 {
     Reverb r; r.prepare (kFs);
-    Params p; p.mix = 0; r.setParams (p); r.reset();
+    Params p; p.mix = 0; p.output = 0; r.setParams (p); r.reset();
     std::vector<float> in (1000), L (1000), R (1000);
     for (size_t i = 0; i < in.size(); ++i) in[i] = (float) ((i * 7919) % 101) / 50.0f - 1.0f;
     r.process (in.data(), in.data(), L.data(), R.data(), 1000);
     bool same = true;
     for (size_t i = 0; i < in.size(); ++i) same = same && L[i] == in[i] && R[i] == in[i];
-    CHECK (same, "mix 0 passes the input untouched");
+    CHECK (same, "mix 0 at OUTPUT 0 dB passes the input untouched");
+
+    // MIX 0 at another OUTPUT: the input, at that level (once the 15 ms glide is over)
+    Reverb g; g.prepare (kFs);
+    p.output = -6; g.setParams (p); g.reset();
+    g.process (in.data(), in.data(), L.data(), R.data(), 1000);
+    const float want = std::pow (10.0f, -6.0f / 20.0f);
+    CHECK (std::fabs (L[999] - want * in[999]) < 1e-5f && std::fabs (R[999] - want * in[999]) < 1e-5f,
+           "mix 0 at OUTPUT -6 dB: the input at -6 dB");
+
+    // OUTPUT back to 0 dB from +1.5 (its glide lands: the input exactly, not a hair over)
+    p.output = 1.5f; g.setParams (p);
+    std::vector<float> big (48000), bl (48000), br (48000);
+    g.process (big.data(), big.data(), bl.data(), br.data(), 48000);
+    p.output = 0; g.setParams (p);
+    g.process (big.data(), big.data(), bl.data(), br.data(), 48000);
+    g.process (in.data(), in.data(), L.data(), R.data(), 1000);
+    same = true;
+    for (size_t i = 0; i < in.size(); ++i) same = same && L[i] == in[i] && R[i] == in[i];
+    CHECK (same, "mix 0, OUTPUT moved from +1.5 dB back to 0 dB: the input untouched");
+}
+
+// Makeup: at the defaults (MIX 30%, OUTPUT +1.5 dB), Cushion is no quieter than the dry sound, on each of the
+// loudness signals (BS.1770 integrated loudness; cushion-measure --loudness has every preset)
+static void notQuieter()
+{
+    for (int k = 0; k < 3; ++k)
+    {
+        const auto x = analysis::loudnessSignal (k, kFs, 6.0);
+        Reverb r; r.prepare (kFs); r.setParams (Params {}); r.reset();
+        std::vector<float> L (x.size()), R (x.size());
+        for (size_t s = 0; s < x.size(); s += 256)
+            r.process (x.data() + s, x.data() + s, L.data() + s, R.data() + s, (int) std::min ((size_t) 256, x.size() - s));
+        const double lu = analysis::lufs (L, R, kFs) - analysis::lufs (x, x, kFs);
+        CHECK (lu >= 0.0, "the defaults, loudness signal %d: %.2f LU against the dry", k, lu);
+    }
+}
+
+// WIDTH over 100% widens the wet (mid/side): its side grows, its mid, and so the mono sum, stays as it is
+static void widthMonoSafe()
+{
+    std::vector<float> R1, R2, R0;
+    Params p; p.width = 1;
+    const auto L1 = impulse (p, 1.0, &R1);
+    p.width = 2;
+    const auto L2 = impulse (p, 1.0, &R2);
+    p.width = 0;
+    const auto L0 = impulse (p, 1.0, &R0);
+    double mid = 0, diff = 0, side1 = 0, side2 = 0, side0 = 0;
+    for (size_t i = 0; i < L1.size(); ++i)
+    {
+        const double m1 = L1[i] + R1[i], m2 = L2[i] + R2[i];
+        mid += m1 * m1;
+        diff += (m2 - m1) * (m2 - m1);
+        side1 += (double) (L1[i] - R1[i]) * (L1[i] - R1[i]);
+        side2 += (double) (L2[i] - R2[i]) * (L2[i] - R2[i]);
+        side0 += (double) (L0[i] - R0[i]) * (L0[i] - R0[i]);
+    }
+    const double monoDb = 10 * std::log10 ((diff + 1e-30) / mid);
+    CHECK (monoDb < -100, "WIDTH 200%%: the mono sum differs from 100%%'s by %.1f dB", monoDb);
+    const double sideDb = 10 * std::log10 (side2 / side1);
+    CHECK (std::fabs (sideDb - 6.02) < 0.1, "WIDTH 200%%: the side %.2f dB over 100%%'s (6.02 expected)", sideDb);
+    CHECK (side0 < 1e-12 * side1, "WIDTH 0: mono");
 }
 
 static void stable()
@@ -199,7 +261,8 @@ static const Sweep kSweeps[] = {
     { "diffusion", 0.0f, 1.0f, [] (Params& p, float v) { p.diffusion = v; } },
     { "predelay", 0.0f, 60.0f, [] (Params& p, float v) { p.predelay = v; } },
     { "motion", 0.0f, 1.0f, [] (Params& p, float v) { p.motion = v; } },
-    { "width", 0.0f, 1.0f, [] (Params& p, float v) { p.width = v; } },
+    { "width", 0.0f, 2.0f, [] (Params& p, float v) { p.width = v; } },
+    { "output", -12.0f, 12.0f, [] (Params& p, float v) { p.output = v; } },
     { "tone", 0.0f, 1.0f, [] (Params& p, float v) { p.tone = v; } },
     { "room", 1.0f, 5.0f, [] (Params& p, float v) { p.seed = (uint32_t) std::lround (v); } },
 };
@@ -265,8 +328,8 @@ static void presetsSound()
         const bool inRange = p.mix >= 0 && p.mix <= 1 && p.size >= 0 && p.size <= 1 && p.decay >= 0.2f && p.decay <= 4
             && p.low >= 0.5f && p.low <= 1.5f && p.warmth >= 0 && p.warmth <= 1 && p.air >= 0.5f && p.air <= 1.5f
             && p.early >= 0 && p.early <= 1 && p.diffusion >= 0 && p.diffusion <= 1 && p.predelay >= 0
-            && p.predelay <= 60 && p.motion >= 0 && p.motion <= 1 && p.width >= 0 && p.width <= 1 && p.tone >= 0
-            && p.tone <= 1 && p.seed >= 1 && p.seed <= 64;
+            && p.predelay <= 60 && p.motion >= 0 && p.motion <= 1 && p.width >= 0 && p.width <= 2 && p.tone >= 0
+            && p.tone <= 1 && p.seed >= 1 && p.seed <= 64 && p.output >= -12 && p.output <= 12;
         CHECK (inRange, "preset %s: a knob out of its range", pr.name);
         const auto L = impulse (p, p.decay * 2 + 0.5);
         double first = 0, last = 0;
@@ -283,7 +346,8 @@ static void presetsSound()
     }
     const Params d;
     const Params& r = presets::kAll[0].p;
-    CHECK (r.mix == d.mix && r.size == d.size && r.decay == d.decay && r.warmth == d.warmth && r.seed == d.seed,
+    CHECK (r.mix == d.mix && r.size == d.size && r.decay == d.decay && r.warmth == d.warmth && r.seed == d.seed
+           && r.output == d.output,
            "the first preset is the core's defaults");
 }
 
@@ -293,6 +357,8 @@ int main (int argc, char**)
     _mm_setcsr (_mm_getcsr() | 0x8040);
 #endif
     bypass();
+    notQuieter();
+    widthMonoSafe();
     stable();
     deterministic();
     decayOnTarget();
