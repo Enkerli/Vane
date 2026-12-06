@@ -6,6 +6,7 @@
 #include <cstdint>
 #include "Synth/SynthVoice.h"
 #include "MIDI/Cc14.h"
+#include "MIDI/RigRouting.h"
 #include "VoiceTracker.h"   // WindCore/: follows a voice on the audio input (level, consonants, vowel, pitch)
 #include "VoiceNotes.h"     // WindCore/: the notes that pitch is singing
 #include "Synth/FormantFilter.h"
@@ -158,11 +159,23 @@ public:
     std::atomic<bool> hostMpe { false };
     uint8_t rpnMsb[16] { 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127 };
     uint8_t rpnLsb[16] { 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127 };
-    void setMidiRouting (int notes, int mod, int standard = 0x0001) {
+    // `keep`: also write them into the state (message thread), so a saved project or preset brings its
+    // channels back at load, before the panel has been opened (restoreMidiRouting).
+    void setMidiRouting (int notes, int mod, int standard = 0x0001, bool keep = true) {
         routeNotesMask.store ((uint16_t) (notes & 0xFFFF), std::memory_order_relaxed);
         routeModMask  .store ((uint16_t) (mod   & 0xFFFF), std::memory_order_relaxed);
         routeStdMask  .store ((uint16_t) ((standard | 0x0001) & 0xFFFF), std::memory_order_relaxed);
+        if (keep) {
+            apvts.state.setProperty ("routeNotes", notes & 0xFFFF, nullptr);
+            apvts.state.setProperty ("routeMod", mod & 0xFFFF, nullptr);
+            apvts.state.setProperty ("routeStd", (standard | 0x0001) & 0xFFFF, nullptr);
+        }
     }
+    void restoreMidiRouting();
+    // Each channel's pitch-bend range as the host last set it (RPN 0), 0 = never set (SynthVoice).
+    std::array<std::atomic<float>, 16> channelBendRange {};
+    // Where, in this block, the host turned MPE off (processBlock; audio thread only).
+    std::vector<int> keepZoneAt;
     // 14-bit CC pairing (CC n + CC n+32), audio thread only. See MIDI/Cc14.h.
     Cc14Pairer cc14;
 

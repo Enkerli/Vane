@@ -214,7 +214,11 @@ public:
     // (channel 1) moves every note; JUCE folds it into totalPitchbendInSemitones only. Bitwig sends a standard
     // controller's bend there while its notes sit on member channels.
     float masterShareOf(const juce::MPENote& n) const noexcept {
-        const float perNoteSemis = n.pitchbend.asSignedFloat() * perNoteBendRange();
+        // the channel's own RPN 0 when the host sent one: it is known before this block's notes, while the
+        // zone's range is published after the block
+        const float rpnRange = (channelBendRangeSrc != nullptr && n.midiChannel >= 1 && n.midiChannel <= 16)
+                             ? channelBendRangeSrc[n.midiChannel - 1].load(std::memory_order_relaxed) : 0.0f;
+        const float perNoteSemis = n.pitchbend.asSignedFloat() * (rpnRange > 0.0f ? rpnRange : perNoteBendRange());
         return (static_cast<float>(n.totalPitchbendInSemitones) - perNoteSemis) / masterBendRange();
     }
     // Channels played by a standard (non-MPE) controller (the rig's mpe:false
@@ -228,6 +232,18 @@ public:
         if (hostMpeSrc != nullptr && hostMpeSrc->load(std::memory_order_relaxed)) return false;
         return standardChannelsSrc != nullptr && ch <= 16
             && ((standardChannelsSrc->load(std::memory_order_relaxed) >> (ch - 1)) & 1u) != 0;
+    }
+    // Each channel's bend range as the host set it (RPN 0), 0 = never set: a note bends by it when set.
+    void setChannelBendRanges(const std::atomic<float>* ranges) noexcept { channelBendRangeSrc = ranges; }
+    // The range a note on `ch` bends by: the host's RPN 0 for that channel; else the standard range on
+    // channel 1 or a standard controller's channel, the MPE range on a member channel.
+    float bendRangeFor(int ch) const noexcept {
+        if (channelBendRangeSrc != nullptr && ch >= 1 && ch <= 16) {
+            const float r = channelBendRangeSrc[ch - 1].load(std::memory_order_relaxed);
+            if (r > 0.0f) return r;
+        }
+        return isStandardChannel(ch) ? (paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f)
+                                     : (paramPBRange ? paramPBRange->load() : 48.0f);
     }
     float masterBendRange() const noexcept {
         const float r = masterBendRangeSrc != nullptr ? masterBendRangeSrc->load(std::memory_order_relaxed) : 2.0f;
@@ -307,7 +323,7 @@ public:
     // standard range on channel 1 or a standard controller's channel), the master channel's share included.
     float meterBendSemis() const {
         const float stdRange = paramNonMPEPBRange ? paramNonMPEPBRange->load() : 2.0f;
-        const float range = isStandardChannel(currentlyPlayingNote.midiChannel) ? stdRange : (paramPBRange ? paramPBRange->load() : 48.0f);
+        const float range = bendRangeFor(currentlyPlayingNote.midiChannel);
         return pitchbend * range + masterBend * stdRange; }
     float meterVelocity()  const { return velocity; }    // 0..1
     float meterMorph()     const { return activeMorphForMeter; }  // live morph 0..1
@@ -547,6 +563,7 @@ private:
     const std::atomic<float>*                     masterBendRangeSrc = nullptr;
     const std::atomic<float>*                     perNoteBendRangeSrc = nullptr;
     const std::atomic<uint16_t>*                  standardChannelsSrc = nullptr;
+    const std::atomic<float>*                     channelBendRangeSrc = nullptr;
     const std::atomic<bool>*                      hostMpeSrc = nullptr;
     std::atomic<float>*                           paramVoiceTongue = nullptr;
     std::atomic<float>*                           paramVoiceChiff  = nullptr;

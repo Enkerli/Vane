@@ -21,6 +21,11 @@ Without the option, Vane has only its own models, and none of the code below doe
     ranges, whole-number controls and model descriptions;
   - `window.VANE_MODEL_INFO`: each model's range and its groups of controls in Design;
   - `window.VANE_CHOICE` and `window.VANE_CTL`: labels for choices and controls.
+  - In `VANE_EXTRA`, `models` (the model names Sound source offers, in that order; the others stay hidden
+    unless a sound uses one) and `wavetable: false` (Sound source does not offer the wavetable). A build
+    made around its own instrument uses these so its panel offers that instrument, not Vane's models.
+  - In a model's `VANE_MODEL_INFO` entry, `playing()`: a line of HTML for Design › Playing › Voices, to say
+    how the model plays several notes.
 
 ## The pack
 
@@ -32,8 +37,17 @@ static const vane::reedpack::Registrar registrar ({
     addParameters,                                         // its own parameters
     [] { return std::unique_ptr<vane::reedpack::Pack> (new MyPack()); },
     { { "PanelKey", "parameterId" } },                     // panel keys for those parameters
-    nullptr });                                            // optional: translate its older saves
+    nullptr,                                               // optional: translate its older saves
+    "First model" });                                      // optional: the model a new instance starts on
+
+extern "C" void vane_extra_models_link() {}   // required, in this same file
 ```
+
+`vane_extra_models_link()` keeps the file in the plug-ins. They link Vane's shared code as a static
+library, and a linker drops an object file nothing calls into: a file whose only job is a static
+`Registrar` would be left out. The plug-in would then load without the pack's models, while the self
+tests and renders still had them. Vane calls this function, so the file is always linked. A pack
+without it fails to link.
 
 A pack's models take **control frames**, not samples:
 

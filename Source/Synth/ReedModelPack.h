@@ -75,9 +75,29 @@ namespace vane::reedpack
         // A state saved with no model name by an older build of this pack: the waveguideModel index it
         // should load as in this build, or -1 when the state is not one of those.
         std::function<int (const juce::XmlElement&)> legacyModel;
+        // The model a new instance starts on, by name (one of this build's models), or empty for WindCore.
+        // A build made around a pack's own instrument names it here; saved states keep their own model.
+        juce::String defaultModel;
     };
 
-    inline std::vector<Registration>& registry() { static std::vector<Registration> r; return r; }
-    // A pack registers itself from a static object in its own source file.
+#if VANE_HAS_EXTRA_MODELS
+    // Defined by the pack, in the source file that holds its Registrar. The plug-in formats link Vane's
+    // shared code as a static library, and a linker keeps an object file from it only when something calls
+    // into it: a file whose only job is a static Registrar would be left out, and the plug-in would load
+    // without the pack's models (the self tests and renders, linked from the sources, would still have
+    // them). registry() calls this, so the pack's file is always linked.
+    extern "C" void vane_extra_models_link();
+#endif
+
+    inline std::vector<Registration>& registry()
+    {
+       #if VANE_HAS_EXTRA_MODELS
+        vane_extra_models_link();
+       #endif
+        static std::vector<Registration> r;
+        return r;
+    }
+    // A pack registers itself from a static object in its own source file, which also defines
+    // extern "C" void vane_extra_models_link() {} (see above).
     struct Registrar { explicit Registrar (Registration r) { registry().push_back (std::move (r)); } };
 }
