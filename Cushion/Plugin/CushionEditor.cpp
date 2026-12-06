@@ -124,6 +124,18 @@ juce::Label* Look::createSliderTextBox (juce::Slider& s)
     return l;
 }
 
+juce::PopupMenu::Options Look::getOptionsForComboBoxPopupMenu (juce::ComboBox& box, juce::Label& label)
+{
+    auto options = LookAndFeel_V4::getOptionsForComboBoxPopupMenu (box, label);
+   #if JUCE_IOS
+    // (DrawnQurve met the same thing, 2026-03, and swapped its menu for buttons; Cushion's PRESET menu is too
+    // long for that, so the menu is drawn as a child of the panel instead of in a window of its own)
+    if (auto* panel = box.getTopLevelComponent())
+        options = options.withParentComponent (panel);
+   #endif
+    return options;
+}
+
 // ---------------------------------------------------------------------------------------------- decay display
 
 void DecayView::update (const cushion::Reverb& r)
