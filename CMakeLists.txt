@@ -750,6 +750,31 @@ target_link_libraries(VaneSelfTest PRIVATE
     juce::juce_graphics juce::juce_gui_basics juce::juce_gui_extra
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
+# ── Factory presets (optional) ───────────────────────────────────────────────
+#   cmake -B build -DVANE_FACTORY_PRESETS_DIR=/path/to/folder
+# Every .vanepreset in the folder is compiled in and written into the presets folder
+# the first time the plug-in or the app starts without it: on iPad, where the AUv3 and
+# the app each have their own folder and nothing can be copied there, it is how a build
+# comes with presets. A preset already there is kept (it may have been edited); one
+# deleted comes back at the next start. Without the option there are none.
+set(VANE_FACTORY_PRESETS_DIR "" CACHE PATH "Folder of .vanepreset files compiled in as factory presets; empty = none")
+if(VANE_FACTORY_PRESETS_DIR)
+    file(GLOB _vane_factory_presets CONFIGURE_DEPENDS "${VANE_FACTORY_PRESETS_DIR}/*.vanepreset")
+    list(LENGTH _vane_factory_presets _n)
+    if(_n EQUAL 0)
+        message(FATAL_ERROR "VANE_FACTORY_PRESETS_DIR=${VANE_FACTORY_PRESETS_DIR} has no .vanepreset files")
+    endif()
+    message(STATUS "Vane: ${_n} factory presets from ${VANE_FACTORY_PRESETS_DIR}")
+    juce_add_binary_data(VaneFactoryPresets HEADER_NAME BinaryDataPresets.h NAMESPACE BinaryDataPresets
+        SOURCES ${_vane_factory_presets})
+    foreach(_t ${VANE_PLUGIN_TARGETS})
+        if(TARGET ${_t})
+            target_link_libraries(${_t} PRIVATE VaneFactoryPresets)
+            target_compile_definitions(${_t} PRIVATE VANE_HAS_FACTORY_PRESETS=1)
+        endif()
+    endforeach()
+endif()
+
 # ── Extra reed models (Source/Synth/ReedModelPack.h) ──────────────────────────
 # A build can add reed models of its own after MiniSax and WindCore:
 #   cmake -B build -DVANE_EXTRA_MODELS_DIR=/path/to/folder

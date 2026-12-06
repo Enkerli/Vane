@@ -1,10 +1,35 @@
 #include "PresetManager.h"
 #include "VaneIdentity.h"
 #include "Synth/ReedModel.h"
+#if VANE_HAS_FACTORY_PRESETS
+ #include "BinaryDataPresets.h"
+#endif
 
 PresetManager::PresetManager(juce::AudioProcessorValueTreeState& a)
     : apvts(a)
-{}
+{
+    installFactoryPresets();
+}
+
+int PresetManager::installFactoryPresets() const
+{
+    int written = 0;
+#if VANE_HAS_FACTORY_PRESETS
+    const auto dir = getPresetsDirectory();
+    for (int i = 0; i < BinaryDataPresets::namedResourceListSize; ++i)
+    {
+        const auto name = juce::String (BinaryDataPresets::originalFilenames[i]);
+        const auto file = dir.getChildFile (name);
+        if (file.existsAsFile()) continue;   // kept: it may have been edited
+        int size = 0;
+        const char* data = BinaryDataPresets::getNamedResource (BinaryDataPresets::namedResourceList[i], size);
+        if (data == nullptr || size <= 0) continue;
+        if (! dir.exists()) dir.createDirectory();
+        if (file.replaceWithData (data, (size_t) size)) ++written;
+    }
+#endif
+    return written;
+}
 
 juce::File PresetManager::getPresetsDirectory() const
 {
