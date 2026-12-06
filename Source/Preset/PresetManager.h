@@ -35,6 +35,10 @@ public:
 
     juce::File getPresetsDirectory() const;
 
+    // The presets compiled in (VANE_FACTORY_PRESETS_DIR): each written into the presets
+    // folder if it isn't there. Returns how many were written; none in a build without them.
+    int installFactoryPresets() const;
+
     // What the panel's Sounds list needs to sort and describe a preset without loading it: its
     // controller, mono or poly, reed model or wavetable, voice input, tuning source. Read from the
     // file and kept until the file changes.
