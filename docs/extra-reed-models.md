@@ -39,7 +39,15 @@ static const vane::reedpack::Registrar registrar ({
     { { "PanelKey", "parameterId" } },                     // panel keys for those parameters
     nullptr,                                               // optional: translate its older saves
     "First model" });                                      // optional: the model a new instance starts on
+
+extern "C" void vane_extra_models_link() {}   // required, in this same file
 ```
+
+`vane_extra_models_link()` keeps the file in the plug-ins. They link Vane's shared code as a static
+library, and a linker drops an object file nothing calls into: a file whose only job is a static
+`Registrar` would be left out. The plug-in would then load without the pack's models, while the self
+tests and renders still had them. Vane calls this function, so the file is always linked. A pack
+without it fails to link.
 
 A pack's models take **control frames**, not samples:
 

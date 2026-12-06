@@ -80,7 +80,24 @@ namespace vane::reedpack
         juce::String defaultModel;
     };
 
-    inline std::vector<Registration>& registry() { static std::vector<Registration> r; return r; }
-    // A pack registers itself from a static object in its own source file.
+#if VANE_HAS_EXTRA_MODELS
+    // Defined by the pack, in the source file that holds its Registrar. The plug-in formats link Vane's
+    // shared code as a static library, and a linker keeps an object file from it only when something calls
+    // into it: a file whose only job is a static Registrar would be left out, and the plug-in would load
+    // without the pack's models (the self tests and renders, linked from the sources, would still have
+    // them). registry() calls this, so the pack's file is always linked.
+    extern "C" void vane_extra_models_link();
+#endif
+
+    inline std::vector<Registration>& registry()
+    {
+       #if VANE_HAS_EXTRA_MODELS
+        vane_extra_models_link();
+       #endif
+        static std::vector<Registration> r;
+        return r;
+    }
+    // A pack registers itself from a static object in its own source file, which also defines
+    // extern "C" void vane_extra_models_link() {} (see above).
     struct Registrar { explicit Registrar (Registration r) { registry().push_back (std::move (r)); } };
 }
