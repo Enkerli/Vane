@@ -133,7 +133,7 @@ Cushion/build/cushion-measure --sweep          # rerun the steps that chose the 
 
 The plugin: AU and VST3 on macOS, AUv3 on iPadOS, VST3 and LV2 on Linux, VST3 on Windows. There is no standalone
 app, except the one iPadOS needs around an AUv3. JUCE is taken from `-DJUCE_PATH=...`, `$JUCE_PATH`, a `JUCE`
-folder beside the repository, or `/Applications/JUCE`, else fetched (8.0.13):
+folder beside the repository, or `/Applications/JUCE`, else fetched (9.0.7):
 
 ```sh
 cmake -S Cushion -B Cushion/build-plugin -DCMAKE_BUILD_TYPE=Release -DCUSHION_PLUGIN=ON

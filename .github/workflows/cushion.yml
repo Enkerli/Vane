@@ -1,4 +1,4 @@
-# Cushion (the reverb in Cushion/): its core's tests, then the plugin (JUCE 8.0.13, fetched):
+# Cushion (the reverb in Cushion/): its core's tests, then the plugin (JUCE 9.0.7, fetched):
 # - Linux: VST3 and LV2, loaded as a host would load it (cushion-hostcheck), the panel drawn;
 # - macOS: AU and VST3 (Apple Silicon and Intel in one), checked by auval and the host check, and uploaded to try;
 # - iPadOS: the AUv3 in its app, built unsigned (it proves the build; installing on an iPad needs Xcode and a team).

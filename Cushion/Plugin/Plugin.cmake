@@ -1,6 +1,6 @@
 # Cushion as a plugin: a JUCE audio effect around Source/CushionReverb.h (included by ../CMakeLists.txt when
 # CUSHION_PLUGIN is on). JUCE is found the way Vane finds it: -DJUCE_PATH=..., else $JUCE_PATH, else a JUCE
-# next to this repository (../../JUCE), else the macOS install, else fetched (8.0.13, as Vane's CI uses).
+# next to this repository (../../JUCE), else the macOS install, else fetched (9.0.7, as Vane's CI uses).
 #
 # Formats: AU, VST3 and CLAP on macOS, AUv3 on iPadOS, VST3, LV2 and CLAP on Linux, VST3 and CLAP on Windows. No standalone app,
 # except on iPadOS, where an AUv3 has to live inside an app: JUCE builds that app as the Standalone (it also runs
@@ -20,9 +20,9 @@ endif()
 if(EXISTS "${JUCE_PATH}/CMakeLists.txt")
     add_subdirectory("${JUCE_PATH}" JUCE)
 else()
-    message(STATUS "Cushion: JUCE not found locally, fetching juce-framework/JUCE 8.0.13")
+    message(STATUS "Cushion: JUCE not found locally, fetching juce-framework/JUCE 9.0.7")
     include(FetchContent)
-    FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.13 GIT_SHALLOW TRUE)
+    FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 9.0.7 GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(JUCE)
 endif()
 endif()
