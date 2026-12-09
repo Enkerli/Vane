@@ -1,4 +1,4 @@
-# Cushion (the reverb in Cushion/): its core's tests, then the plugin (JUCE 8.0.13, fetched):
+# Cushion (the reverb in Cushion/): its core's tests, then the plugin (JUCE 9.0.7, fetched):
 # - Linux: VST3 and LV2, loaded as a host would load it (cushion-hostcheck), the panel drawn;
 # - macOS: AU and VST3 (Apple Silicon and Intel in one), checked by auval and the host check, and uploaded to try;
 # - iPadOS: the AUv3 in its app, built unsigned (it proves the build; installing on an iPad needs Xcode and a team).
@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev \
-            libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev ninja-build xvfb
+            libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libxi-dev libgl1-mesa-dev libegl-dev ninja-build xvfb
       - name: Build the plugin (VST3, LV2) and the host check
         run: |
           cmake -S Cushion -B Cushion/build-plugin -G Ninja -DCMAKE_BUILD_TYPE=Release -DCUSHION_PLUGIN=ON -DENKERLI_INSTALL_PLUGINS=OFF
