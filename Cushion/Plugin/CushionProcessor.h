@@ -10,6 +10,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include <map>
+#include "../../Source/StateNotifier.h"
 
 // OUTPUT: the whole output's level (dB), after MIX and either engine: makeup for the equal-power mix.
 //
@@ -130,6 +131,9 @@ private:
     std::atomic<float>* pAir = nullptr;
     std::atomic<float>* pEngine = nullptr;
     std::atomic<float>* pOutput = nullptr;
+
+    // Last, so it stops first: tells the host when state outside the parameters changes.
+    enkerli::StateNotifier stateNotifier { *this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CushionProcessor)
 };

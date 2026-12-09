@@ -19,6 +19,7 @@
 #include "Takes/TakeKeeper.h"
 #include "Preset/ChordConfigStore.h"
 #include "Profile/ProfileManager.h"
+#include "StateNotifier.h"
 
 class VaneProcessor : public juce::AudioProcessor,
                       public juce::VST3ClientExtensions {
@@ -579,6 +580,9 @@ private:
 
     // Per-block smoothed output gain to avoid clicks during automation.
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> masterGain;
+
+    // Last, so it stops first: tells the host when state outside the parameters changes.
+    enkerli::StateNotifier stateNotifier { *this, {}, 1000 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VaneProcessor)
 };

@@ -1294,6 +1294,7 @@ void VaneProcessor::restoreMidiRouting()
 
 void VaneProcessor::setStateInformation(const void* data, int size)
 {
+    stateNotifier.restored();   // a load is the new starting point, not an edit
     if (auto xml = getXmlFromBinary(data, size))
         loadStateXml(*xml);
 }
