@@ -109,9 +109,14 @@ public:
     // a NaN value marks a hole.
     std::array<float, 128> internalCentsTable {};   // cents from C0 (A4=6900¢)
 
+    // The internal tuning a new instance starts on, and the one a saved state without
+    // an internalTuningId comes back on (that property is only written once someone
+    // picks a tuning). One name for both, so a reopened project sounds as it did.
+    static constexpr const char* kDefaultInternalId = "edo12";
+
 private:
     TuningSource source   { TuningSource::FollowMTS };
-    juce::String internalId { "edo12" };   // 12-EDO so the no-master fallback is transparent ET
+    juce::String internalId { kDefaultInternalId };   // 12-EDO so the no-master fallback is transparent ET
     std::atomic<uint32_t> epoch { 0 };     // bumped on any tuning change (see tuningEpoch)
 
 #if VANE_HAS_MTS
