@@ -1,5 +1,6 @@
 #pragma once
 #include "VaneIdentity.h"
+#include "SuiteLibrary.h"
 // The take keeper: Vane remembers the last two minutes of what it heard (MIDI, as it arrived after anything
 // in front of it such as Flue) and what it played (its audio output), so a phrase can be kept after it was
 // played. Keep writes a take: the MIDI, the audio and the settings that made it.
@@ -13,6 +14,11 @@
 //     sounds/          when the Sound changed during the take (another preset, or an edit): each one, as
 //                      "<nn> <m-ss> <Sound>.vanepreset", also marked in take.mid where it happened
 //     take.json        what the take is: Sound, length, when, the files, the Sounds and when they start
+//
+// Then Keep announces the take to the suite library (SuiteLibrary.h): one small item, kind clip, format
+// vane-take, with take.json and the folder's path, so MIDIcurator, the Take Player and a search can find it.
+// The files stay where they are. A take is kept even when the library can't be written; take.json's answer
+// then says why ("libraryError"), else names the item ("libraryItem").
 //
 // "The last phrase" is everything since a note started after at least two seconds without notes, until the
 // last sound (plus a short tail), at most the buffer. Threads: the audio thread writes the rings; keep() runs
@@ -280,6 +286,18 @@ private:
         if (soundList.size() > 1) o->setProperty ("sounds", juce::var (soundList));
         juce::var json (o);
         dir.getChildFile ("take.json").replaceWithText (juce::JSON::toString (json));
+        {
+           #ifdef JucePlugin_VersionString
+            const juce::String version (JucePlugin_VersionString);
+           #else
+            const juce::String version;
+           #endif
+            juce::String why;
+            const auto item = suitelib::takeItem (json, dir, version);   // written now, before path is added below
+            const auto name = suitelib::writeNewItem (suitelib::takeFileName (item, json), item, why);
+            if (name.isNotEmpty()) o->setProperty ("libraryItem", name);
+            else                   o->setProperty ("libraryError", why);
+        }
         o->setProperty ("path", dir.getFullPathName());
         return json;
     }
