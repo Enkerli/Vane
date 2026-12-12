@@ -12,6 +12,8 @@ public:
     {
         auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vane-takes-test");
         dir.deleteRecursively(); vane::TakeKeeper::folderOverride = dir;
+        auto lib = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vane-takes-test-library");
+        lib.deleteRecursively(); vane::suitelib::dirOverride = lib;
         const double sr = 48000.0; const int block = 480;
         vane::TakeKeeper k; k.prepare (sr);
         // 3 s of silence, then a phrase of two notes over 2 s, then 3 s of silence
@@ -67,6 +69,28 @@ public:
             expectEquals (marks, 2);
         }
 
+        beginTest ("Keep announces the take to the suite library");
+        {
+            const auto name = got.getProperty ("libraryItem", "").toString();
+            expect (name.startsWith ("vane-take-") && vane::suitelib::safeFileName (name), "item file " + name + " " + got.getProperty ("libraryError", "").toString());
+            const auto item = juce::JSON::parse (lib.getChildFile ("items").getChildFile (name));
+            expectEquals (item.getProperty ("envelope", "").toString(), juce::String ("enkerli-library-item"));
+            expectEquals (item.getProperty ("kind", "").toString(), juce::String ("clip"));
+            expectEquals (item.getProperty ("format", "").toString(), juce::String ("vane-take"));
+            expectEquals (item.getProperty ("app", "").toString(), juce::String ("vane"));
+            expect (item.getProperty ("id", "").toString().length() >= 8, "an id");
+            expect (item.getProperty ("title", "").toString().startsWith ("Test Sound, "), item.getProperty ("title", "").toString());
+            const auto facets = item.getProperty ("facets", {});
+            expectEquals (facets.getProperty ("sound", "").toString(), juce::String ("Test Sound"));
+            expectEquals ((int) facets.getProperty ("notes", 0), 2);
+            expect ((bool) facets.getProperty ("localOnly", false));
+            const auto payload = item.getProperty ("payload", {});
+            expectEquals (payload.getProperty ("folder", "").toString(), got.getProperty ("path", "").toString());
+            expectEquals (payload.getProperty ("take", {}).getProperty ("sound", "").toString(), juce::String ("Test Sound"));
+            expect (! payload.getProperty ("take", {}).hasProperty ("path"), "take.json as written, without the answer's extras");
+            expect (! item.hasProperty ("payloadRef"), "exactly one of payload / payloadRef");
+        }
+
         beginTest ("the takes list finds it");
         auto list = vane::TakeKeeper::list();
         expectEquals (list.size(), 1);
@@ -109,7 +133,20 @@ public:
             expectWithinAbsoluteError (onBeat, 0.3 * 132.0 / 60.0, 0.002);   // in beats at the project's tempo
         }
 
+        beginTest ("a take is kept even when the library can't be written");
+        {
+            const auto blocker = lib.getChildFile ("blocked");
+            blocker.replaceWithText ("a file where the folder would go");
+            vane::suitelib::dirOverride = blocker;
+            done = false; k.keep ({ 2.0, "Test Sound", "" }, [&] (juce::var j) { got = j; done = true; });
+            for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            expect (! got.hasProperty ("error"), "the take itself was written");
+            expect (got.getProperty ("libraryError", "").toString().isNotEmpty(), "and the answer says why the library wasn't");
+            vane::suitelib::dirOverride = lib;
+        }
+
         dir.deleteRecursively(); vane::TakeKeeper::folderOverride = juce::File();
+        lib.deleteRecursively(); vane::suitelib::dirOverride = juce::File();
     }
 };
 
