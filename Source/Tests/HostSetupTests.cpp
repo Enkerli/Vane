@@ -23,6 +23,7 @@ public:
         routingComesBackWithTheState();
         routingFromAnOlderStatesRig();
         defaultModelWithoutPacks();
+        tuningComesBackAsItWas();
     }
 
 private:
@@ -164,6 +165,40 @@ private:
         auto p = make();
         if (auto* m = dynamic_cast<juce::AudioParameterChoice*> (p->apvts.getParameter ("waveguideModel")))
             expectEquals (m->getIndex(), vane::reedmodel::defaultIndex());
+    }
+
+    // A project saved before anyone picked a tuning has no internalTuningId. With no MTS-ESP master,
+    // Vane plays its internal table, so a reopened project must come back on the same 12-EDO a new
+    // instance starts on, not on 5-limit just intonation. A tuning someone did pick comes back as picked.
+    void tuningComesBackAsItWas()
+    {
+        beginTest ("a reopened project keeps the tuning it was heard in");
+        const int e4 = 64;   // a major third above C: 400 cents in 12-EDO, 386.3 in just intonation
+        const float etHz = TuningClient::equalTemperamentHz (e4);
+
+        juce::MemoryBlock untouched;
+        {
+            auto p = make();
+            expectEquals (p->tuning.getInternalTuningId(), juce::String ("edo12"));
+            p->getStateInformation (untouched);
+        }
+        auto q = make();
+        q->tuning.setInternalTuning ("pyth");   // whatever it held before, the state decides
+        q->setStateInformation (untouched.getData(), (int) untouched.getSize());
+        expectEquals (q->tuning.getInternalTuningId(), juce::String ("edo12"));
+        q->tuning.setTuningSource (TuningSource::Internal);
+        expectWithinAbsoluteError (q->tuning.noteToHz (e4, 1), etHz, etHz * 0.0005f);
+
+        juce::MemoryBlock picked;
+        {
+            auto p = make();
+            p->tuning.setInternalTuning ("just");
+            p->apvts.state.setProperty ("internalTuningId", "just", nullptr);   // as the panel does
+            p->getStateInformation (picked);
+        }
+        auto r = make();
+        r->setStateInformation (picked.getData(), (int) picked.getSize());
+        expectEquals (r->tuning.getInternalTuningId(), juce::String ("just"));
     }
 };
 

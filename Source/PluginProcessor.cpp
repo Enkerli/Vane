@@ -1319,7 +1319,8 @@ void VaneProcessor::loadStateXml(const juce::XmlElement& loaded)
         if      (src == "internal") tuning.setTuningSource (TuningSource::Internal);
         else if (src == "off")      tuning.setTuningSource (TuningSource::Bypass);
         else                        tuning.setTuningSource (TuningSource::FollowMTS);
-        tuning.setInternalTuning (apvts.state.getProperty ("internalTuningId", "just").toString());
+        tuning.setInternalTuning (apvts.state.getProperty ("internalTuningId",
+                                                          TuningClient::kDefaultInternalId).toString());
     }
     // Rebuild the embedded wavetable (or fall back to the built-in) before the
     // param migrations below, which may early-return.
