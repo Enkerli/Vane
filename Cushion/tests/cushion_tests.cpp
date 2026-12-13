@@ -4,6 +4,7 @@
 #include "Analysis.h"
 #include "CushionReverb.h"
 #include "Presets.h"
+#include "TakeRing.h"
 
 #include <cmath>
 #include <cstdio>
@@ -351,6 +352,50 @@ static void presetsSound()
            "the first preset is the core's defaults");
 }
 
+// Keep: the clock marks find the sample heard at a time on the shared clock, across a gap where the host
+// stopped processing, and the memory cuts the same stretch from its dry and wet sides.
+static void clockMarks()
+{
+    enkerli::ClockMarks m;
+    m.reset (kFs);
+    const int64_t t0 = 5'000'000'000;   // 5 s on the shared clock
+    int64_t pos = 0, ns = t0;
+    for (int b = 0; b < 400; ++b) { m.mark (pos, ns); pos += 480; ns += 10'000'000; }   // 4 s of 10 ms blocks
+    ns += 3'000'000'000;                                                                 // the host stops for 3 s
+    for (int b = 0; b < 200; ++b) { m.mark (pos, ns); pos += 480; ns += 10'000'000; }   // then 2 s more
+    int64_t p = -1;
+    CHECK (m.position (t0 + 1'000'000'000, p) && std::llabs (p - 48000) <= 1, "1 s in is sample 48000 (got %lld)", (long long) p);
+    CHECK (m.position (t0 + 8'000'000'000, p) && std::llabs (p - 48000 * 5) <= 1, "after the gap the samples go on from 4 s (got %lld)", (long long) p);
+    CHECK (m.position (t0 + 5'500'000'000, p) && p == 48000 * 4, "a time inside the gap gives the first sample after it (got %lld)", (long long) p);
+    CHECK (! m.position (t0 - 1, p), "a time before the first mark isn't found");
+    int64_t back = 0;
+    CHECK (m.time (48000 * 5, back) && std::llabs (back - (t0 + 8'000'000'000)) < 100'000, "and back again: sample 240000 is at 8 s");
+}
+
+static void takeRing()
+{
+    TakeRing r;
+    r.prepare (kFs, 10.0);
+    const int64_t t0 = 1'000'000'000;
+    std::vector<float> in (480), out (480);
+    int64_t ns = t0;
+    for (int b = 0; b < 1000; ++b)   // 10 s, the memory's length: the input counts samples, the output is its negative
+    {
+        for (int i = 0; i < 480; ++i) { const float v = (float) ((b * 480 + i) % 30000) / 32767.0f; in[(size_t) i] = v; out[(size_t) i] = -v; }
+        r.addDry (in.data(), nullptr, 480, ns);
+        r.addWet (out.data(), out.data(), 480);
+        ns += 10'000'000;
+    }
+    int64_t a = 0, b = 0;
+    CHECK (r.positionAt (t0 + 6'000'000'000, a) && r.positionAt (t0 + 7'500'000'000, b), "6 s and 7.5 s are in memory");
+    TakeRing::Cut c;
+    CHECK (r.cut (a, b, c) && c.frames == 72000 && c.lateSeconds == 0, "the cut is 1.5 s (%d frames)", c.frames);
+    CHECK (c.dry[0] == (int16_t) ((48000 * 6) % 30000) && c.dry[1] == c.dry[0] && c.wet[0] == -c.dry[0],
+           "the dry and wet sides start on the same sample, the mono input on both sides");
+    CHECK (r.cut (0, 48000 * 3, c) && c.lateSeconds > 0.9 && c.start == 48000, "older than the memory: the cut starts late (%.2f s)", c.lateSeconds);
+    CHECK (! r.cut (48000 * 20, 48000 * 21, c), "nothing yet heard: no cut");
+}
+
 int main (int argc, char**)
 {
 #if defined(__SSE__) || defined(__x86_64__)
@@ -371,6 +416,8 @@ int main (int argc, char**)
     bandsSetKnobs();
     preDelayQuiet();
     presetsSound();
+    clockMarks();
+    takeRing();
     std::printf (fails ? "cushion-tests: %d failures\n" : "cushion-tests: ok\n", fails);
     return fails != 0;
 }
