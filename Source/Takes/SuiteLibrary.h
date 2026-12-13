@@ -6,8 +6,8 @@
 // Source/SuiteLibrary.hpp: a byte-identical copy of music-suite packages/library/native/SuiteLibrary.hpp,
 // which the GloriArp and Consort plugins and the MIDIcurator and ProgGenie plugins use too:
 //
-//   macOS, iOS  ~/Library/Application Support/Enkerli/Library   (on iOS, inside the app's or plugin's own sandbox
-//               until an App Group is set with enkerli::suitelib::setSharedContainer)
+//   macOS, iOS  ~/Library/Application Support/Enkerli/Library   (on iPad, inside the suite's App Group once
+//               useAppGroup() finds it, otherwise inside the app's or plugin's own sandbox)
 //   Linux       $XDG_DATA_HOME/enkerli/library, else ~/.local/share/enkerli/library
 //   Windows     %APPDATA%\Enkerli\Library
 //   ENKERLI_LIBRARY_DIR, when set, wins; a folder set in code (setLibraryDir, for tests) wins over that.
@@ -36,6 +36,29 @@ inline juce::File toFile (const shared::fs::path& p)
 inline void setLibraryDir (const juce::File& dir)
 {
     shared::setLibraryDir (dir == juce::File() ? shared::fs::path() : shared::fs::path (dir.getFullPathName().toStdString()));
+}
+
+/** On iPad, keeps the library in the suite's App Group (ENKERLI_APP_GROUP), the folder every suite app and its
+    AUv3 share, and copies in any items this app kept in its own folder before. Elsewhere, or when the group's
+    folder is not there (an unsigned build, an App ID without the group), it changes nothing and returns false,
+    so the library stays in the app's own folder. The processor calls it once, before anything reads the library. */
+inline bool useAppGroup()
+{
+   #if JUCE_IOS && defined (ENKERLI_APP_GROUP)
+    static const bool inUse = []
+    {
+        const auto container = juce::File::getContainerForSecurityApplicationGroupIdentifier (ENKERLI_APP_GROUP);
+        if (! container.isDirectory())
+            return false;
+        const auto own = shared::itemsDir();
+        shared::setSharedContainer (container.getFullPathName().toStdString());
+        shared::copyNewItemsFrom (own);
+        return true;
+    }();
+    return inUse;
+   #else
+    return false;
+   #endif
 }
 
 /** The library folder (it may not exist yet). An invalid File when no home is known. */

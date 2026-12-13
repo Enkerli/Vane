@@ -37,6 +37,7 @@ VaneProcessor::VaneProcessor()
       presetManager(apvts),
       profileManager(apvts)
 {
+    vane::suitelib::useAppGroup();   // on iPad: the suite's shared library folder, before anything reads it
     presetManager.applyState = [this] (const juce::XmlElement& x) { loadStateXml (x); };
     // 15 voices: one per MPE member channel in the lower zone (channels 2–16).
     // MPESynthesiser has no "sound" concept — voices handle everything directly.
