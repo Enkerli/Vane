@@ -5,6 +5,7 @@
 #include "CushionReverb.h"
 #include "Presets.h"
 #include "References.h"
+#include "CushionKeep.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
@@ -78,6 +79,8 @@ public:
     // (the panel) the impulse response the IR mode plays now, as rendered (empty until it is): its left side
     // and sample rate, for the displays; not real-time
     bool irForDisplay (int kind, std::vector<float>& left, double& sampleRate);
+    // (the checks) the answer to other pieces' Keep: look for calls now, and hear what each answer came to
+    cushion::KeepAnswer* keepAnswerForChecks() { return keepAnswer.get(); }
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
@@ -131,6 +134,11 @@ private:
     std::atomic<float>* pAir = nullptr;
     std::atomic<float>* pEngine = nullptr;
     std::atomic<float>* pOutput = nullptr;
+
+    // Keep (CushionKeep.h): the last two minutes of the input and the output, and the answer to other pieces' Keep
+    cushion::TakeRing takeRing;
+    std::unique_ptr<cushion::KeepAnswer> keepAnswer;
+    cushion::KeepAnswer::Sound soundForTakes();
 
     // Last, so it stops first: tells the host when state outside the parameters changes.
     enkerli::StateNotifier stateNotifier { *this };
