@@ -192,7 +192,7 @@ set(VANE_IOS_TEAM_ID "P8W7XXJN6C" CACHE STRING "Apple Developer Team ID for iOS 
 # The suite's App Group: on iPad every suite app and its AUv3 share one library folder inside it
 # (music-suite docs/LIBRARY_SPEC.md). The group must be registered and added to the App IDs in the
 # Apple developer account. -DENKERLI_APP_GROUP= leaves it out; the library then stays in each app's sandbox.
-set(ENKERLI_APP_GROUP "group.com.enkerli.suite" CACHE STRING "App Group the suite's iPad apps share (empty: none)")
+set(ENKERLI_APP_GROUP "group.com.enkerli.mtilt" CACHE STRING "App Group the suite's iPad apps share (empty: none)")
 set(VANE_IOS_APP_GROUP)
 if(ENKERLI_APP_GROUP)
     set(VANE_IOS_APP_GROUP APP_GROUPS_ENABLED TRUE APP_GROUP_IDS "${ENKERLI_APP_GROUP}")
