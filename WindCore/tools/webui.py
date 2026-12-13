@@ -1,9 +1,11 @@
 """Bring Vane's web panel and key map in line with ../character.json (controls, groups, default positions).
-   Edits the web panel (VANE_WEBUI_DIR, default ../../music-suite/apps/vane) and Source/WebUI/WebVaneEditor.cpp in place."""
+   Edits the web panel (VANE_WEBUI_DIR, else apps/vane in $MTILT_SUITE, $MUSIC_SUITE, or a sibling mtilt-suite or music-suite) and Source/WebUI/WebVaneEditor.cpp in place."""
 import json, os, re, wc, voice
 cap = lambda s: s[0].upper() + s[1:]
 C = voice.SPEC["controls"]; keys = ["Wind" + cap(c["id"]) for c in C]; pos = [float(voice.DEFAULT[c["id"]]) for c in C]
-html = os.path.join(os.environ.get("VANE_WEBUI_DIR", os.path.join(os.path.dirname(os.path.dirname(wc.ROOT)), "music-suite", "apps", "vane")), "index.html"); s = open(html).read()
+_parent = os.path.dirname(os.path.dirname(wc.ROOT))
+_suite = os.environ.get("MTILT_SUITE") or os.environ.get("MUSIC_SUITE") or next((d for d in (os.path.join(_parent, n) for n in ("mtilt-suite", "music-suite")) if os.path.isdir(d)), os.path.join(_parent, "music-suite"))
+html = os.path.join(os.environ.get("VANE_WEBUI_DIR", os.path.join(_suite, "apps", "vane")), "index.html"); s = open(html).read()
 W = {"groups": voice.SPEC["groups"], "controls": [{"key": k, "label": c["label"], "group": c["group"], "lo": c["ends"][0], "hi": c["ends"][1], "says": c["says"], "def": round(p, 3)} for k, c, p in zip(keys, C, pos)]}
 def sub(pat, new, text):
     out, n = re.subn(pat, lambda m: new, text, count=1, flags=re.S); assert n == 1, pat; return out

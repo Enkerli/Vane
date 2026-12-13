@@ -416,10 +416,12 @@ set(VANE_WEBUI_DIR "${CMAKE_SOURCE_DIR}/../music-suite/apps/vane"
 include("${CMAKE_CURRENT_SOURCE_DIR}/webui.local.cmake" OPTIONAL)
 # The default above assumes music-suite is a SIBLING checkout. Before failing,
 # probe the other supported layouts: this repo nested INSIDE the monorepo
-# (…/music-suite/Vane), and a MUSIC_SUITE environment variable pointing at
-# the monorepo checkout. webui.local.cmake still wins when present.
+# (…/music-suite/Vane), a sibling named mtilt-suite (the repo's name
+# since its rename), and an MTILT_SUITE or MUSIC_SUITE environment variable
+# pointing at the monorepo checkout. webui.local.cmake still wins when present.
 if(NOT EXISTS "${VANE_WEBUI_DIR}/index.html")
-    foreach(_webui_cand "${CMAKE_SOURCE_DIR}/../apps/vane" "$ENV{MUSIC_SUITE}/apps/vane")
+    foreach(_webui_cand "${CMAKE_SOURCE_DIR}/../apps/vane" "${CMAKE_SOURCE_DIR}/../mtilt-suite/apps/vane"
+            "$ENV{MTILT_SUITE}/apps/vane" "$ENV{MUSIC_SUITE}/apps/vane")
         if(EXISTS "${_webui_cand}/index.html")
             set(VANE_WEBUI_DIR "${_webui_cand}" CACHE PATH
                 "Path to the Vane WebUI source (music-suite/apps/vane)" FORCE)
@@ -431,8 +433,8 @@ endif()
 if(NOT EXISTS "${VANE_WEBUI_DIR}/index.html")
     message(FATAL_ERROR
         "Vane WebUI source not found at ${VANE_WEBUI_DIR}. It now lives in the "
-        "music-suite monorepo (apps/vane). Check out music-suite, or set "
-        "VANE_WEBUI_DIR in webui.local.cmake.")
+        "music-suite monorepo (apps/vane). Check out music-suite (or mtilt-suite) next to this repo, "
+        "set VANE_WEBUI_DIR in webui.local.cmake, or export MTILT_SUITE=/path/to/the/checkout.")
 endif()
 juce_add_binary_data(VaneWebUI
     HEADER_NAME BinaryDataWebUI.h
