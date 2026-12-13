@@ -6,10 +6,10 @@
 // Source/SuiteLibrary.hpp: a byte-identical copy of music-suite packages/library/native/SuiteLibrary.hpp,
 // which the GloriArp and Consort plugins and the MIDIcurator and ProgGenie plugins use too:
 //
-//   macOS, iOS  ~/Library/Application Support/Enkerli/Library   (on iPad, inside the suite's App Group once
+//   macOS, iOS  ~/Library/Application Support/MTILT/Library   (on iPad, inside the suite's App Group once
 //               useAppGroup() finds it, otherwise inside the app's or plugin's own sandbox)
-//   Linux       $XDG_DATA_HOME/enkerli/library, else ~/.local/share/enkerli/library
-//   Windows     %APPDATA%\Enkerli\Library
+//   Linux       $XDG_DATA_HOME/mtilt/library, else ~/.local/share/mtilt/library
+//   Windows     %APPDATA%\MTILT\Library
 //   ENKERLI_LIBRARY_DIR, when set, wins; a folder set in code (setLibraryDir, for tests) wins over that.
 //
 // The take itself stays in its folder under Music/Vane/Takes, where the Finder and a DAW can see it. The
