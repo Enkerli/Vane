@@ -405,26 +405,26 @@ vane_targets(target_sources PRIVATE
 vane_targets(target_include_directories PRIVATE Source MiniSax/Source WindCore)
 
 # ── WebUI bundle ──────────────────────────────────────────────────────────────
-# The UI source (index.html) lives in the music-suite monorepo (apps/vane) —
+# The UI source (index.html) lives in the mtilt-suite monorepo (apps/vane) —
 # single source shared with the standalone webapp; only the C++ editor
 # (WebVaneEditor.*) stays here. Default to the maintainer's sibling checkout;
 # override per machine in webui.local.cmake (gitignored) — needed here since this
-# repo isn't beside music-suite. The WebVaneEditor resource provider serves the
+# repo isn't beside mtilt-suite. The WebVaneEditor resource provider serves the
 # embedded HTML to the WKWebView (no local server).
-set(VANE_WEBUI_DIR "${CMAKE_SOURCE_DIR}/../music-suite/apps/vane"
-    CACHE PATH "Path to the Vane WebUI source (music-suite/apps/vane)")
+set(VANE_WEBUI_DIR "${CMAKE_SOURCE_DIR}/../mtilt-suite/apps/vane"
+    CACHE PATH "Path to the Vane WebUI source (mtilt-suite/apps/vane)")
 include("${CMAKE_CURRENT_SOURCE_DIR}/webui.local.cmake" OPTIONAL)
-# The default above assumes music-suite is a SIBLING checkout. Before failing,
+# The default above assumes mtilt-suite is a SIBLING checkout. Before failing,
 # probe the other supported layouts: this repo nested INSIDE the monorepo
-# (…/music-suite/Vane), a sibling named mtilt-suite (the repo's name
-# since its rename), and an MTILT_SUITE or MUSIC_SUITE environment variable
+# (…/mtilt-suite/Vane), a sibling still named music-suite (the folder's
+# name before the rename), and an MTILT_SUITE or MUSIC_SUITE environment variable
 # pointing at the monorepo checkout. webui.local.cmake still wins when present.
 if(NOT EXISTS "${VANE_WEBUI_DIR}/index.html")
-    foreach(_webui_cand "${CMAKE_SOURCE_DIR}/../apps/vane" "${CMAKE_SOURCE_DIR}/../mtilt-suite/apps/vane"
+    foreach(_webui_cand "${CMAKE_SOURCE_DIR}/../apps/vane" "${CMAKE_SOURCE_DIR}/../music-suite/apps/vane"
             "$ENV{MTILT_SUITE}/apps/vane" "$ENV{MUSIC_SUITE}/apps/vane")
         if(EXISTS "${_webui_cand}/index.html")
             set(VANE_WEBUI_DIR "${_webui_cand}" CACHE PATH
-                "Path to the Vane WebUI source (music-suite/apps/vane)" FORCE)
+                "Path to the Vane WebUI source (mtilt-suite/apps/vane)" FORCE)
             message(STATUS "Vane WebUI: found at ${_webui_cand}")
             break()
         endif()
@@ -433,7 +433,7 @@ endif()
 if(NOT EXISTS "${VANE_WEBUI_DIR}/index.html")
     message(FATAL_ERROR
         "Vane WebUI source not found at ${VANE_WEBUI_DIR}. It now lives in the "
-        "music-suite monorepo (apps/vane). Check out music-suite (or mtilt-suite) next to this repo, "
+        "mtilt-suite monorepo (apps/vane). Check out mtilt-suite (or a folder still named music-suite) next to this repo, "
         "set VANE_WEBUI_DIR in webui.local.cmake, or export MTILT_SUITE=/path/to/the/checkout.")
 endif()
 juce_add_binary_data(VaneWebUI

@@ -61,7 +61,7 @@ A session that worked (Bitwig, 2026-11-29) used these Flue settings:
 - key delay 30 ms, flubs under 40 ms;
 - bend ±1.3 st, deadzone 0.175, curve 2.65.
 
-Without a plugin host, the suite's **Breath Router** page (`music-suite/examples/breath-router`) does the
+Without a plugin host, the suite's **Breath Router** page (`mtilt-suite/examples/breath-router`) does the
 same between the Dio and an IAC bus. Flue's panel *is* that page.
 
 The Dio's MIDI channel is set on the instrument. It was measured on 5, then seen on 1, so the rig's

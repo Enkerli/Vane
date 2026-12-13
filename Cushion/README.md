@@ -219,4 +219,4 @@ files, 3.5 s at 48 kHz, for any other convolution reverb:
 | `tests/cushion_tests.cpp` | the core's checks |
 | `Plugin/` | the JUCE plugin (`CushionProcessor`), its panel (`CushionEditor`), its CMake (`Plugin.cmake`), the host check, the snapshot tool, the user presets' check (`cushion-presetcheck`) |
 | `docs/` | LITERATURE.md, DESIGN.md, and `media/` (the panel's snapshots) |
-| `Assets/icon/` | the icon (SVG, in the music-suite family) and the PNGs the plugin and the iPadOS app use |
+| `Assets/icon/` | the icon (SVG, in the MTILT Suite family) and the PNGs the plugin and the iPadOS app use |

@@ -76,7 +76,7 @@ Paths are siblings of this checkout on the maintainer's machine; all on github.c
 - **DrawnQurve** (JUCE, `aumi Dqau`) and **SwiftDrawnQurve**: a drawn line looped into CC, pressure, bend or notes.
   Its lanes are natural sources for Vane's Wind destinations; Vane's voice expression (CC2, CC74, CC71) is the same
   kind of stream it emits.
-- **music-suite** (monorepo, apps in `apps/`): Vane's panel (`apps/vane`), **Twirl** (a gesture toy with Web MIDI
+- **mtilt-suite** (monorepo, apps in `apps/`): Vane's panel (`apps/vane`), **Twirl** (a gesture toy with Web MIDI
   out), pitchfold, chord-dictionary, progression-studio, MIDIcurator and others. Twirl's loops and Vane's voice are
   both continuous gesture-to-MIDI sources; a shared vocabulary of expression CCs would let them stand in for each
   other.
