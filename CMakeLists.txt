@@ -523,6 +523,21 @@ endif()
 if(IS_IOS AND ENKERLI_APP_GROUP)
     vane_targets(target_compile_definitions PUBLIC ENKERLI_APP_GROUP="${ENKERLI_APP_GROUP}")
 endif()
+# The suite's iCloud folder (music-suite docs/LIBRARY_SPEC.md §8): the iPad app (not its AUv3)
+# keeps the library in step with it, so the Mac and the iPad share one library. The container must
+# be registered in the Apple developer account (Identifiers, iCloud Containers).
+# -DENKERLI_ICLOUD_CONTAINER= leaves it out. cmake/SuiteICloud.cmake is a copy of enkerli-juce's.
+include(cmake/SuiteICloud.cmake)
+if(IS_IOS)
+    vane_targets(target_sources PRIVATE Source/SuiteLibraryCloud.mm)
+    set_source_files_properties(Source/SuiteLibraryCloud.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
+if(IS_IOS AND ENKERLI_ICLOUD_CONTAINER)
+    vane_targets(target_compile_definitions PUBLIC ENKERLI_ICLOUD_CONTAINER="${ENKERLI_ICLOUD_CONTAINER}")
+    foreach(_vane_t IN LISTS VANE_PLUGIN_TARGETS)
+        enkerli_suite_icloud_app(${_vane_t}_Standalone)
+    endforeach()
+endif()
 vane_targets(target_compile_definitions PUBLIC
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
