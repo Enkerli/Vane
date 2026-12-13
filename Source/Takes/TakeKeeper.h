@@ -1,6 +1,7 @@
 #pragma once
 #include "VaneIdentity.h"
 #include "SuiteLibrary.h"
+#include "KeepCall.h"
 // The take keeper: Vane remembers the last two minutes of what it heard (MIDI, as it arrived after anything
 // in front of it such as Flue) and what it played (its audio output), so a phrase can be kept after it was
 // played. Keep writes a take: the MIDI, the audio and the settings that made it.
@@ -24,6 +25,11 @@
 // last sound (plus a short tail), at most the buffer. Threads: the audio thread writes the rings; keep() runs
 // on the message thread, copies what it needs while the audio thread keeps writing ahead of it, and writes
 // the files on a background thread.
+//
+// Once a take is written, Keep also leaves a keep call (KeepCall.h) for the stretch it kept, on the shared clock
+// (ClockMarks.h), so a piece after Vane that keeps its own memory (Cushion) adds its lanes to the same take:
+// Cushion's wet and dry sound. take.json's answer names the call ("keepCall"), else says why there is none
+// ("keepCallError").
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
@@ -50,6 +56,7 @@ public:
         total.store (0); midiCount.store (0); notesHeld = 0;
         lastActive.store (-(int64_t) (10 * sr)); phraseStart.store (0);
         sounds.clear();
+        clock.reset (sr);
     }
 
     // Message thread: the Sound playing from now on (a preset just loaded, or an edit that settled).
@@ -80,6 +87,7 @@ public:
     {
         if (cap <= 0) return;
         const int64_t base = total.load (std::memory_order_relaxed);
+        clock.mark (base, enkerli::steadyNanos());   // where the block starts on the shared clock, for the keep call
         for (const auto meta : midi)
         {
             const auto& m = meta.getMessage();
@@ -172,6 +180,7 @@ public:
             }
         }
         take->when = juce::Time::getCurrentTime();
+        take->clockKnown = clock.time (start, take->startNs) && clock.time (end, take->endNs);
         std::thread ([take, done] {
             auto json = write (*take);
             juce::MessageManager::callAsync ([json, done] { done (json); });
@@ -207,7 +216,7 @@ public:
 private:
     struct MidiEvent { int64_t pos = 0; uint8_t size = 0; uint8_t bytes[3] {}; };
     struct SoundAt { int64_t pos = 0; juce::String name, state; bool edit = false; };
-    struct Take { double sr = 48000.0, bpm = 120.0; int meterNum = 0, meterDen = 0; bool fromHost = false; int64_t start = 0; int frames = 0; std::vector<int16_t> audio; std::vector<MidiEvent> midi;
+    struct Take { int64_t startNs = 0, endNs = 0; bool clockKnown = false; double sr = 48000.0, bpm = 120.0; int meterNum = 0, meterDen = 0; bool fromHost = false; int64_t start = 0; int frames = 0; std::vector<int16_t> audio; std::vector<MidiEvent> midi;
                   juce::String sound, state; juce::Time when; std::vector<SoundAt> sounds; };   // sounds: pos from the take's start
 
     static juce::var error (const juce::String& why)
@@ -299,6 +308,15 @@ private:
             else                   o->setProperty ("libraryError", why);
         }
         o->setProperty ("path", dir.getFullPathName());
+        // the call to the pieces that keep their own memory, now that the take folder holds take.json
+        if (t.clockKnown)
+        {
+            juce::String why;
+            const auto call = keepcall::write (dir, t.startNs, t.endNs, "vane", why);
+            if (call.isNotEmpty()) o->setProperty ("keepCall", call);
+            else                   o->setProperty ("keepCallError", why);
+        }
+        else o->setProperty ("keepCallError", "the take's times on the shared clock aren't known");
         return json;
     }
 
@@ -309,6 +327,7 @@ private:
     std::atomic<int64_t> total { 0 }, midiCount { 0 }, lastActive { 0 }, phraseStart { 0 };
     std::atomic<double> hostBpm { 0.0 };
     std::atomic<int> hostMeter { 0 };
+    enkerli::ClockMarks clock;
     int notesHeld = 0;
     std::deque<SoundAt> sounds;   // message thread only
 };
