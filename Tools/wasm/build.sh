@@ -18,5 +18,7 @@ emcc "$here/vane-dsp.cpp" "$root/Source/Synth/Oscillator.cpp" "$root/Source/Synt
   --no-entry -o "$here/vane-dsp.wasm"
 echo "built $here/vane-dsp.wasm ($(wc -c < "$here/vane-dsp.wasm") bytes)"
 
-dest="${MUSIC_SUITE:-$root/../music-suite}/apps/vane/synth"
+suite="${MTILT_SUITE:-${MUSIC_SUITE:-}}"
+if [ -z "$suite" ]; then suite="$root/../mtilt-suite"; [ -d "$suite" ] || suite="$root/../music-suite"; fi
+dest="$suite/apps/vane/synth"
 if [ -d "$dest" ]; then cp "$here/vane-dsp.wasm" "$dest/vane-dsp.wasm"; echo "copied → $dest/vane-dsp.wasm"; fi

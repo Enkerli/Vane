@@ -261,7 +261,7 @@ plugin latency: onsets are known 1 to 9 ms after they happen, plus the block; th
 **Voice Vowel** (0 = oo, 1 = ee), **Voice Level**, and **Voice Brightness** (of the last onset). Routed to
 the existing Wind Mouth and Wind Mouth Strength destinations they give the filter version with no new engine
 code; routed to cutoff or anything else they work for the rest of Vane too. `NumTotal` grows, and every list
-of sources (native and web panel, the latter in the music-suite repository) gains three entries.
+of sources (native and web panel, the latter in the mtilt-suite repository) gains three entries.
 
 **4. Tongue.** A switch, "Voice Tongue". On an onset the sounding WindCore voices get
 `tongueStroke()`, with chiff and chiff colour from the onset; while the mouth is closed their gate is off.

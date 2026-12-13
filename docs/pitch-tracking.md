@@ -91,7 +91,7 @@ Paths are siblings of this checkout on the maintainer's machine; all on github.c
   brightness and consonant onsets are in `modMatrix.voiceInput`. Pitch is the last missing dimension of a voice
   as a controller; MIDI out makes Vane a voice-to-MPE-style converter for any other instrument.
 - **The input is also a control voltage** (Input 1, Input 2, DC kept): a breath CV could be the breath itself.
-- **The panel lives in another repository**: Enkerli/music-suite, `apps/vane/index.html` (sources list, WindCore
+- **The panel lives in another repository**: Enkerli/mtilt-suite, `apps/vane/index.html` (sources list, WindCore
   panel, Voice section). Every new parameter needs a key in `Source/WebUI/WebVaneEditor.cpp` and a control there.
 - **Builds**: Vane (instrument), Vane FX (effect, input on), the standalone apps. AUv3 only builds with
   `cmake -G Xcode`; a macOS AUv3 registers itself on build and hides the AU (see `docs/voice-input.md`).
