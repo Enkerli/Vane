@@ -189,6 +189,15 @@ set(VANE_IOS_TEAM_ID "P8W7XXJN6C" CACHE STRING "Apple Developer Team ID for iOS 
 
 # Files shows an app's Documents folder only with both UIFileSharingEnabled (FILE_SHARING_ENABLED)
 # and LSSupportsOpeningDocumentsInPlace; JUCE has an option for the first only.
+# The suite's App Group: on iPad every suite app and its AUv3 share one library folder inside it
+# (music-suite docs/LIBRARY_SPEC.md). The group must be registered and added to the App IDs in the
+# Apple developer account. -DENKERLI_APP_GROUP= leaves it out; the library then stays in each app's sandbox.
+set(ENKERLI_APP_GROUP "group.com.enkerli.mtilt" CACHE STRING "App Group the suite's iPad apps share (empty: none)")
+set(VANE_IOS_APP_GROUP)
+if(ENKERLI_APP_GROUP)
+    set(VANE_IOS_APP_GROUP APP_GROUPS_ENABLED TRUE APP_GROUP_IDS "${ENKERLI_APP_GROUP}")
+endif()
+
 set(VANE_IOS_FILES_PLIST "<plist><dict><key>LSSupportsOpeningDocumentsInPlace</key><true/></dict></plist>")
 
 if(IS_IOS)
@@ -201,6 +210,7 @@ if(IS_IOS)
         # Its Documents folder in Files (On My iPad › Vane): presets copied there can be imported.
         FILE_SHARING_ENABLED        TRUE
         PLIST_TO_MERGE              "${VANE_IOS_FILES_PLIST}"
+        ${VANE_IOS_APP_GROUP}
         IPHONE_SCREEN_ORIENTATIONS
             UIInterfaceOrientationPortrait
             UIInterfaceOrientationPortraitUpsideDown
@@ -221,6 +231,7 @@ if(IS_IOS)
             BACKGROUND_AUDIO_ENABLED    TRUE
             FILE_SHARING_ENABLED        TRUE
             PLIST_TO_MERGE              "${VANE_IOS_FILES_PLIST}"
+            ${VANE_IOS_APP_GROUP}
             IPHONE_SCREEN_ORIENTATIONS
                 UIInterfaceOrientationPortrait
                 UIInterfaceOrientationPortraitUpsideDown
@@ -510,6 +521,24 @@ else()
         endif()
         vane_targets(target_link_libraries PRIVATE PkgConfig::VANE_WEBKIT)
     endif()
+endif()
+if(IS_IOS AND ENKERLI_APP_GROUP)
+    vane_targets(target_compile_definitions PUBLIC ENKERLI_APP_GROUP="${ENKERLI_APP_GROUP}")
+endif()
+# The suite's iCloud folder (music-suite docs/LIBRARY_SPEC.md §8): the iPad app (not its AUv3)
+# keeps the library in step with it, so the Mac and the iPad share one library. The container must
+# be registered in the Apple developer account (Identifiers, iCloud Containers).
+# -DENKERLI_ICLOUD_CONTAINER= leaves it out. cmake/SuiteICloud.cmake is a copy of enkerli-juce's.
+include(cmake/SuiteICloud.cmake)
+if(IS_IOS)
+    vane_targets(target_sources PRIVATE Source/SuiteLibraryCloud.mm)
+    set_source_files_properties(Source/SuiteLibraryCloud.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
+if(IS_IOS AND ENKERLI_ICLOUD_CONTAINER)
+    vane_targets(target_compile_definitions PUBLIC ENKERLI_ICLOUD_CONTAINER="${ENKERLI_ICLOUD_CONTAINER}")
+    foreach(_vane_t IN LISTS VANE_PLUGIN_TARGETS)
+        enkerli_suite_icloud_app(${_vane_t}_Standalone)
+    endforeach()
 endif()
 vane_targets(target_compile_definitions PUBLIC
     JUCE_USE_CURL=0
