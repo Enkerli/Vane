@@ -6,9 +6,9 @@
 name: cushion
 on:
   push:
-    paths: [ "Cushion/**", ".github/workflows/cushion.yml" ]
+    paths: [ "Cushion/**", "Source/Takes/**", ".github/workflows/cushion.yml" ]
   pull_request:
-    paths: [ "Cushion/**", ".github/workflows/cushion.yml" ]
+    paths: [ "Cushion/**", "Source/Takes/**", ".github/workflows/cushion.yml" ]
   workflow_dispatch:
 
 jobs:
@@ -37,7 +37,7 @@ jobs:
       - name: Build the plugin (VST3, LV2) and the host check
         run: |
           cmake -S Cushion -B Cushion/build-plugin -G Ninja -DCMAKE_BUILD_TYPE=Release -DCUSHION_PLUGIN=ON -DENKERLI_INSTALL_PLUGINS=OFF
-          cmake --build Cushion/build-plugin --target Cushion_VST3 Cushion_LV2 cushion-hostcheck cushion-snapshot cushion-presetcheck
+          cmake --build Cushion/build-plugin --target Cushion_VST3 Cushion_LV2 cushion-hostcheck cushion-snapshot cushion-presetcheck cushion-keepcheck
       - name: Load it as a host would
         run: |
           H=Cushion/build-plugin/cushion-hostcheck_artefacts/Release/cushion-hostcheck
@@ -45,6 +45,8 @@ jobs:
           xvfb-run -a $H Cushion/build-plugin/Cushion_artefacts/Release/LV2/Cushion.lv2
       - name: The user's presets (save, recall, save over, delete, in a temporary folder)
         run: xvfb-run -a Cushion/build-plugin/cushion-presetcheck_artefacts/Release/cushion-presetcheck
+      - name: Keep (Cushion adds its wet and dry sound to another piece's take, in a temporary library)
+        run: xvfb-run -a Cushion/build-plugin/cushion-keepcheck_artefacts/Release/cushion-keepcheck
       - name: Draw the panel
         run: |
           xvfb-run -a Cushion/build-plugin/cushion-snapshot_artefacts/Release/cushion-snapshot cushion-panel.png 2

@@ -135,3 +135,11 @@ target_sources(cushion-presetcheck PRIVATE Plugin/PresetCheck.cpp Plugin/Cushion
 target_include_directories(cushion-presetcheck PRIVATE Plugin)
 target_compile_definitions(cushion-presetcheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(cushion-presetcheck PRIVATE cushion_core juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
+
+# cushion-keepcheck: Cushion answers another piece's Keep with its wet and dry sound, in a temporary library and take
+# (Plugin/KeepCheck.cpp)
+juce_add_console_app(cushion-keepcheck PRODUCT_NAME "cushion-keepcheck")
+target_sources(cushion-keepcheck PRIVATE Plugin/KeepCheck.cpp Plugin/CushionProcessor.cpp Plugin/CushionEditor.cpp)
+target_include_directories(cushion-keepcheck PRIVATE Plugin)
+target_compile_definitions(cushion-keepcheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(cushion-keepcheck PRIVATE cushion_core juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)

@@ -13,7 +13,7 @@ public:
         auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vane-takes-test");
         dir.deleteRecursively(); vane::TakeKeeper::folderOverride = dir;
         auto lib = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vane-takes-test-library");
-        lib.deleteRecursively(); vane::suitelib::dirOverride = lib;
+        lib.deleteRecursively(); vane::suitelib::setLibraryDir (lib);
         const double sr = 48000.0; const int block = 480;
         vane::TakeKeeper k; k.prepare (sr);
         // 3 s of silence, then a phrase of two notes over 2 s, then 3 s of silence
@@ -91,6 +91,21 @@ public:
             expect (! item.hasProperty ("payloadRef"), "exactly one of payload / payloadRef");
         }
 
+        beginTest ("Keep leaves a call, so Cushion can add its sound to the same take");
+        {
+            const auto id = got.getProperty ("keepCall", "").toString();
+            expect (id.isNotEmpty(), "a call: " + got.getProperty ("keepCallError", "").toString());
+            const auto calls = vane::keepcall::recent();
+            expect (calls.size() == 1, "one call in the library's calls folder");
+            if (calls.size() == 1)
+            {
+                expectEquals (calls[0].id, id);
+                expectEquals (calls[0].piece, juce::String ("vane"));
+                expectEquals (calls[0].take.getFullPathName(), got.getProperty ("path", "").toString());
+                expect (calls[0].end > calls[0].start, "a stretch of time on the shared clock");
+            }
+        }
+
         beginTest ("the takes list finds it");
         auto list = vane::TakeKeeper::list();
         expectEquals (list.size(), 1);
@@ -137,16 +152,16 @@ public:
         {
             const auto blocker = lib.getChildFile ("blocked");
             blocker.replaceWithText ("a file where the folder would go");
-            vane::suitelib::dirOverride = blocker;
+            vane::suitelib::setLibraryDir (blocker);
             done = false; k.keep ({ 2.0, "Test Sound", "" }, [&] (juce::var j) { got = j; done = true; });
             for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
             expect (! got.hasProperty ("error"), "the take itself was written");
             expect (got.getProperty ("libraryError", "").toString().isNotEmpty(), "and the answer says why the library wasn't");
-            vane::suitelib::dirOverride = lib;
+            vane::suitelib::setLibraryDir (lib);
         }
 
         dir.deleteRecursively(); vane::TakeKeeper::folderOverride = juce::File();
-        lib.deleteRecursively(); vane::suitelib::dirOverride = juce::File();
+        lib.deleteRecursively(); vane::suitelib::setLibraryDir ({});
     }
 };
 

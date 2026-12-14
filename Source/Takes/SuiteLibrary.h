@@ -1,15 +1,16 @@
 #pragma once
 // The Enkerli suite library folder: where a kept take is announced to the rest of the suite.
 //
-// Every plugin of the suite keeps its saves in one shared folder, one envelope file per item in items/
-// (music-suite docs/LIBRARY_SPEC.md §3). It is found the same way as music-suite's
-// plugins/gloriarp-dpf/core/SuiteLibrary.hpp, which writes it too, and midicurator-plugin's
-// Source/SuiteLibrary.h, which reads it:
+// Every piece of the suite keeps its saves in one shared folder, one envelope file per item in items/
+// (music-suite docs/LIBRARY_SPEC.md §3). Where it is and how a file goes in are the suite's shared rules,
+// Source/SuiteLibrary.hpp: a byte-identical copy of music-suite packages/library/native/SuiteLibrary.hpp,
+// which the GloriArp and Consort plugins and the MIDIcurator and ProgGenie plugins use too:
 //
-//   macOS, iOS  ~/Library/Application Support/Enkerli/Library   (on iOS, inside the app's or plugin's own sandbox)
-//   Linux       $XDG_DATA_HOME/enkerli/library, else ~/.local/share/enkerli/library
-//   Windows     %APPDATA%\Enkerli\Library
-//   ENKERLI_LIBRARY_DIR, when set, wins.
+//   macOS, iOS  ~/Library/Application Support/MTILT/Library   (on iPad, inside the suite's App Group once
+//               useAppGroup() finds it, otherwise inside the app's or plugin's own sandbox)
+//   Linux       $XDG_DATA_HOME/mtilt/library, else ~/.local/share/mtilt/library
+//   Windows     %APPDATA%\MTILT\Library
+//   ENKERLI_LIBRARY_DIR, when set, wins; a folder set in code (setLibraryDir, for tests) wins over that.
 //
 // The take itself stays in its folder under Music/Vane/Takes, where the Finder and a DAW can see it. The
 // library item only describes it (kind clip, format vane-take) and says where the folder is, so MIDIcurator,
@@ -17,57 +18,65 @@
 // Not for the audio thread.
 #include <juce_core/juce_core.h>
 
+#include "../SuiteLibrary.hpp"
+
 namespace vane::suitelib
 {
 
-inline juce::File dirOverride;   // tests write somewhere else
+namespace shared = enkerli::suitelib;
 
-inline juce::String env (const char* name) { return juce::SystemStats::getEnvironmentVariable (name, {}); }
-
-/** The library folder (it may not exist yet). An invalid File when no home is known. */
-inline juce::File libraryDir()
+inline juce::File toFile (const shared::fs::path& p)
 {
-    if (dirOverride != juce::File()) return dirOverride;
-    const auto over = env ("ENKERLI_LIBRARY_DIR");
-    if (over.isNotEmpty() && juce::File::isAbsolutePath (over)) return juce::File (over);
-   #if JUCE_WINDOWS
-    const auto appdata = env ("APPDATA");
-    return appdata.isEmpty() ? juce::File() : juce::File (appdata).getChildFile ("Enkerli").getChildFile ("Library");
-   #elif JUCE_MAC || JUCE_IOS
-    const auto home = env ("HOME");
-    return home.isEmpty() ? juce::File() : juce::File (home).getChildFile ("Library/Application Support/Enkerli/Library");
+    if (p.empty()) return {};
+    const auto u = p.u8string();
+    return juce::File (juce::String::fromUTF8 (reinterpret_cast<const char*> (u.c_str())));
+}
+
+/** Keeps the library in this folder instead (tests); an invalid File goes back to the usual place. */
+inline void setLibraryDir (const juce::File& dir)
+{
+    shared::setLibraryDir (dir == juce::File() ? shared::fs::path() : shared::fs::path (dir.getFullPathName().toStdString()));
+}
+
+/** On iPad, keeps the library in the suite's App Group (ENKERLI_APP_GROUP), the folder every suite app and its
+    AUv3 share, and copies in any items this app kept in its own folder before. Elsewhere, or when the group's
+    folder is not there (an unsigned build, an App ID without the group), it changes nothing and returns false,
+    so the library stays in the app's own folder. The processor calls it once, before anything reads the library. */
+inline bool useAppGroup()
+{
+   #if JUCE_IOS && defined (ENKERLI_APP_GROUP)
+    static const bool inUse = []
+    {
+        const auto container = juce::File::getContainerForSecurityApplicationGroupIdentifier (ENKERLI_APP_GROUP);
+        if (! container.isDirectory())
+            return false;
+        const auto own = shared::itemsDir();
+        shared::setSharedContainer (container.getFullPathName().toStdString());
+        shared::copyNewItemsFrom (own);
+        return true;
+    }();
+    return inUse;
    #else
-    const auto xdg = env ("XDG_DATA_HOME");
-    if (xdg.isNotEmpty() && juce::File::isAbsolutePath (xdg)) return juce::File (xdg).getChildFile ("enkerli").getChildFile ("library");
-    const auto home = env ("HOME");
-    return home.isEmpty() ? juce::File() : juce::File (home).getChildFile (".local/share/enkerli/library");
+    return false;
    #endif
 }
 
-inline juce::File itemsDir()
-{
-    const auto d = libraryDir();
-    return d == juce::File() ? d : d.getChildFile ("items");
-}
+/** The library folder (it may not exist yet). An invalid File when no home is known. */
+inline juce::File libraryDir() { return toFile (shared::libraryDir()); }
+inline juce::File itemsDir()   { return toFile (shared::itemsDir()); }
 
 /** The suite's rule for an item's file name: letters, digits, '.', '-', '_', ending in .json, no leading dot. */
-inline bool safeFileName (const juce::String& name)
-{
-    if (name.length() < 6 || name.length() > 120 || name.startsWithChar ('.') || ! name.endsWith (".json") || name.contains (".."))
-        return false;
-    return name.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_");
-}
+inline bool safeFileName (const juce::String& name) { return shared::safeFileName (name.toStdString()); }
 
 /** Writes a new item file; returns its name, or an empty string with `error` set. Never replaces a file. */
 inline juce::String writeNewItem (const juce::String& name, const juce::var& item, juce::String& error)
 {
-    if (! safeFileName (name)) { error = "not a library file name"; return {}; }
-    const auto dir = itemsDir();
-    if (dir == juce::File()) { error = "no home folder to keep the library in"; return {}; }
-    if (! dir.createDirectory()) { error = "could not make " + dir.getFullPathName(); return {}; }
-    const auto f = dir.getChildFile (name);
-    if (f.exists()) { error = "the library already has " + name; return {}; }
-    if (! f.replaceWithText (juce::JSON::toString (item))) { error = "could not write " + f.getFullPathName(); return {}; }
+    std::string why;
+    if (! shared::writeNewItem (name.toStdString(), juce::JSON::toString (item).toStdString(), why))
+    {
+        error = juce::String::fromUTF8 (why.c_str());
+        return {};
+    }
     return name;
 }
 

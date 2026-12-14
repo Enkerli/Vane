@@ -93,11 +93,29 @@ CushionProcessor::CushionProcessor()
     conv.loadImpulseResponse (std::move (none), 48000.0, juce::dsp::Convolution::Stereo::yes,
                               juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
     startThread (juce::Thread::Priority::low);
+    keepAnswer = std::make_unique<cushion::KeepAnswer> (takeRing, [this] { return soundForTakes(); });
 }
 
 CushionProcessor::~CushionProcessor()
 {
+    keepAnswer.reset();
     stopThread (2000);
+}
+
+// what Cushion is set to, for a take it adds its lanes to: the preset, whether the knobs moved since, every parameter
+cushion::KeepAnswer::Sound CushionProcessor::soundForTakes()
+{
+    cushion::KeepAnswer::Sound s;
+    const auto user = currentUserPreset();
+    if (user.isNotEmpty()) { s.preset = user; s.edited = ! matchesUserPreset(); }
+    else { const int i = getCurrentProgram(); s.preset = getProgramName (i); s.edited = ! matchesPreset (i); }
+    auto* o = new juce::DynamicObject();
+    for (auto* prm : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            o->setProperty (r->getParameterID(), std::round (r->convertFrom0to1 (r->getValue()) * 1000.0f) / 1000.0f);
+    s.settings = juce::var (o);
+    s.tailSeconds = getTailLengthSeconds();
+    return s;
 }
 
 // ── The factory presets ──────────────────────────────────────────────────────
@@ -413,6 +431,7 @@ void CushionProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     reverb.prepare (sampleRate);   // (allocates; builds the room)
     first = false;
     maxBlock = juce::jmax (1, samplesPerBlock);
+    if (! takeRing.ready() || takeRing.rate() != sampleRate) takeRing.prepare (sampleRate);   // (~46 MB at 48 kHz)
     scratch.setSize (1, maxBlock);
     liveWet.setSize (2, maxBlock);
     irWet.setSize (2, maxBlock);
@@ -448,6 +467,7 @@ void CushionProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const int n = buffer.getNumSamples();
     const int ins = getTotalNumInputChannels(), outs = getTotalNumOutputChannels();
     for (int c = ins; c < outs; ++c) buffer.clear (c, 0, n);
+    takeRing.addDry (buffer.getReadPointer (0), ins >= 2 ? buffer.getReadPointer (1) : nullptr, n, enkerli::steadyNanos());   // for Keep
 
     const auto p = readParams();
     if (first || cushion::Reverb::differs (p, last)) { reverb.setParams (p); last = p; first = false; }
@@ -471,6 +491,7 @@ void CushionProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             processChunk (L + s, scratch.getWritePointer (0), L + s, k);
         }
     }
+    takeRing.addWet (buffer.getReadPointer (0), outs >= 2 ? buffer.getReadPointer (1) : nullptr, n);   // for Keep
 }
 
 // one chunk (at most the prepared block size): the live reverb's wet, the IR's, crossfaded, against the dry

@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "VaneIdentity.h"
+#include "SuiteLibraryCloud.h"
 #include <chrono>
 #include "PluginEditor.h"
 #if !VANE_HEADLESS
@@ -37,6 +38,10 @@ VaneProcessor::VaneProcessor()
       presetManager(apvts),
       profileManager(apvts)
 {
+    vane::suitelib::useAppGroup();   // on iPad: the suite's shared library folder, before anything reads it
+   #if JUCE_IOS
+    enkerliSuiteLibraryUseICloud();  // and, in the app, the suite's iCloud folder
+   #endif
     presetManager.applyState = [this] (const juce::XmlElement& x) { loadStateXml (x); };
     // 15 voices: one per MPE member channel in the lower zone (channels 2–16).
     // MPESynthesiser has no "sound" concept — voices handle everything directly.
