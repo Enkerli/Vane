@@ -284,6 +284,7 @@ private:
         }
 
         auto* o = new juce::DynamicObject();
+        o->setProperty ("product", VANE_DATA_FOLDER);   // "Vane", or the build's own name (Frankensax)
         o->setProperty ("sound", t.sound);
         o->setProperty ("when", t.when.toISO8601 (true));
         o->setProperty ("seconds", (double) t.frames / t.sr);
@@ -302,7 +303,7 @@ private:
             const juce::String version;
            #endif
             juce::String why;
-            const auto item = suitelib::takeItem (json, dir, version);   // written now, before path is added below
+            const auto item = suitelib::takeItem (json, dir, version, VANE_DATA_FOLDER);   // written now, before path is added below
             const auto name = suitelib::writeNewItem (suitelib::takeFileName (item, json), item, why);
             if (name.isNotEmpty()) o->setProperty ("libraryItem", name);
             else                   o->setProperty ("libraryError", why);

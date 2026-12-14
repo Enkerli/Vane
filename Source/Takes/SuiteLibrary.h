@@ -82,12 +82,17 @@ inline juce::String writeNewItem (const juce::String& name, const juce::var& ite
 
 /** The library item that announces a kept take: kind clip, format vane-take, the take's own take.json and its
  *  folder as the payload. Facets carry what a list shows and a search filters by. `app` is "vane" for every
- *  build (Frankensax is a Sound played in Vane, named in the sound facet). */
-inline juce::var takeItem (const juce::var& takeJson, const juce::File& folder, const juce::String& version = {})
+ *  build, since every build reads and writes the same formats; `product` names the build that kept it
+ *  ("Vane", or "Frankensax": Vane built with the private reed models under its own name, VANE_DATA_FOLDER),
+ *  in a facet, a tag and the title, so a Frankensax take is findable as one and not only by its Sound's name. */
+inline juce::var takeItem (const juce::var& takeJson, const juce::File& folder, const juce::String& version = {},
+                           const juce::String& product = "Vane")
 {
     const auto when = juce::Time::fromISO8601 (takeJson.getProperty ("when", "").toString());
     const auto sound = takeJson.getProperty ("sound", "").toString();
+    const bool otherBuild = product.isNotEmpty() && product != "Vane";
     auto* facets = new juce::DynamicObject();
+    facets->setProperty ("product", product.isNotEmpty() ? product : juce::String ("Vane"));
     facets->setProperty ("sound", sound);
     facets->setProperty ("seconds", std::round ((double) takeJson.getProperty ("seconds", 0.0) * 10.0) / 10.0);
     facets->setProperty ("bpm", std::round ((double) takeJson.getProperty ("bpm", 120.0) * 100.0) / 100.0);
@@ -115,13 +120,15 @@ inline juce::var takeItem (const juce::var& takeJson, const juce::File& folder, 
     o->setProperty ("kind", "clip");
     o->setProperty ("format", "vane-take");
     o->setProperty ("formatVersion", 1);
-    o->setProperty ("title", sound + ", " + when.formatted ("%Y-%m-%d %H:%M"));
+    o->setProperty ("title", (otherBuild ? product + ": " : juce::String()) + sound + ", " + when.formatted ("%Y-%m-%d %H:%M"));
     o->setProperty ("creator", "user");
     o->setProperty ("app", "vane");
     o->setProperty ("savedAt", juce::Time::getCurrentTime().toISO8601 (true));
     o->setProperty ("provenance", juce::var (provenance));
     o->setProperty ("facets", juce::var (facets));
-    o->setProperty ("tags", juce::var (juce::Array<juce::var> { "take" }));
+    juce::Array<juce::var> tags { "take" };
+    if (otherBuild) tags.add (product.toLowerCase());
+    o->setProperty ("tags", juce::var (tags));
     o->setProperty ("payload", juce::var (payload));
     return juce::var (o);
 }

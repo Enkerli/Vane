@@ -82,6 +82,7 @@ public:
             expect (item.getProperty ("title", "").toString().startsWith ("Test Sound, "), item.getProperty ("title", "").toString());
             const auto facets = item.getProperty ("facets", {});
             expectEquals (facets.getProperty ("sound", "").toString(), juce::String ("Test Sound"));
+            expectEquals (facets.getProperty ("product", "").toString(), juce::String (VANE_DATA_FOLDER));
             expectEquals ((int) facets.getProperty ("notes", 0), 2);
             expect ((bool) facets.getProperty ("localOnly", false));
             const auto payload = item.getProperty ("payload", {});
@@ -89,6 +90,23 @@ public:
             expectEquals (payload.getProperty ("take", {}).getProperty ("sound", "").toString(), juce::String ("Test Sound"));
             expect (! payload.getProperty ("take", {}).hasProperty ("path"), "take.json as written, without the answer's extras");
             expect (! item.hasProperty ("payloadRef"), "exactly one of payload / payloadRef");
+            expectEquals (payload.getProperty ("take", {}).getProperty ("product", "").toString(), juce::String (VANE_DATA_FOLDER));
+        }
+
+        beginTest ("A take kept by Frankensax says so: product facet, tag and title");
+        {
+            auto* t = new juce::DynamicObject();
+            t->setProperty ("sound", "Frankensax (Sylphyo)");
+            t->setProperty ("when", "2026-12-14T03:00:00.000Z");
+            const auto item = vane::suitelib::takeItem (juce::var (t), dir, "1.0", "Frankensax");
+            expectEquals (item.getProperty ("facets", {}).getProperty ("product", "").toString(), juce::String ("Frankensax"));
+            expect (item.getProperty ("title", "").toString().startsWith ("Frankensax: Frankensax (Sylphyo), "), item.getProperty ("title", "").toString());
+            const auto* tags = item.getProperty ("tags", {}).getArray();
+            expect (tags != nullptr && tags->contains ("frankensax"), "tagged frankensax");
+            expectEquals (item.getProperty ("app", "").toString(), juce::String ("vane"));   // same formats as Vane
+            const auto plain = vane::suitelib::takeItem (juce::var (t), dir, "1.0");
+            expect (! plain.getProperty ("title", "").toString().startsWith ("Vane: "), "plain Vane keeps its titles");
+            expectEquals (plain.getProperty ("tags", {}).getArray()->size(), 1);
         }
 
         beginTest ("Keep leaves a call, so Cushion can add its sound to the same take");
