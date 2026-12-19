@@ -79,7 +79,11 @@ public:
             expectEquals (item.getProperty ("format", "").toString(), juce::String ("vane-take"));
             expectEquals (item.getProperty ("app", "").toString(), juce::String ("vane"));
             expect (item.getProperty ("id", "").toString().length() >= 8, "an id");
-            expect (item.getProperty ("title", "").toString().startsWith ("Test Sound, "), item.getProperty ("title", "").toString());
+            // A build under another name (Frankensax) puts that name first in the title, by design (takeItem).
+            const juce::String product (VANE_DATA_FOLDER);
+            const auto titleStart = (product.isEmpty() || product == "Vane") ? juce::String ("Test Sound, ")
+                                                                            : product + ": Test Sound, ";
+            expect (item.getProperty ("title", "").toString().startsWith (titleStart), item.getProperty ("title", "").toString());
             const auto facets = item.getProperty ("facets", {});
             expectEquals (facets.getProperty ("sound", "").toString(), juce::String ("Test Sound"));
             expectEquals (facets.getProperty ("product", "").toString(), juce::String (VANE_DATA_FOLDER));
