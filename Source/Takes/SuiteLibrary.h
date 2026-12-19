@@ -110,7 +110,9 @@ inline juce::var takeItem (const juce::var& takeJson, const juce::File& folder, 
     provenance->setProperty ("generator", juce::var (generator));
 
     auto* payload = new juce::DynamicObject();
-    payload->setProperty ("folder", folder.getFullPathName());
+    // "~/…" rather than /Users/<name>/…: the item travels (iCloud, a shared zip, a bug report), and the
+    // account name shouldn't go with it. Readers resolve "~/" (shared::findTakeFolder). Audit 2026-12-13, finding 2.
+    payload->setProperty ("folder", juce::String (shared::folderForItem (folder.getFullPathName().toStdString())));
     payload->setProperty ("take", takeJson);
 
     auto* o = new juce::DynamicObject();
