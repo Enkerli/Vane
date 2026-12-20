@@ -290,6 +290,13 @@ public:
     // Message thread, twice a second: tells the take keeper when the Sound changes (a preset loaded, or
     // an edit that has settled), so a take carries every Sound played during it.
     void watchSoundForTakes();
+    // Group takes (TakeKeeper.h, LIBRARY_SPEC §8.5). Group: a name shared with the pieces this one plays with
+    // (Horns...), saved with the session but not in presets or takes. With one, Keep writes a group take and
+    // invites the group; and this Vane answers its group's calls with its own part. Message thread.
+    juce::String takeGroup() const { return takeGroupName; }
+    void setTakeGroup (const juce::String& g) { takeGroupName = g.trim().substring (0, 40); updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); }
+    void updateTrackProperties (const TrackProperties&) override;   // the host's track name: a member's label
+    void answerGroupCalls();                                         // (the poller, ten times a second)
 
     // ── Wavetable loading (Stage 2c) ───────────────────────────────────────────
     // Loaded tables are kept alive for the session (no frees while the audio
@@ -387,7 +394,7 @@ private:
     // The Keep CC (parameter keepCC, 0 = off) is seen on the audio thread and acted on here.
     struct KeepPoller : juce::Timer { VaneProcessor& p; explicit KeepPoller (VaneProcessor& o) : p (o) { startTimerHz (10); }
         int n = 0;
-        void timerCallback() override { if (++n % 5 == 0) p.watchSoundForTakes(); if (p.keepRequested.exchange (false)) p.keepTake (0.0); } };
+        void timerCallback() override { if (++n % 5 == 0) p.watchSoundForTakes(); if (p.keepRequested.exchange (false)) p.keepTake (0.0); p.answerGroupCalls(); } };
     juce::int64 soundPrint = 0, pendingPrint = 0; juce::String soundPrintName;
     double pendingSince = 0.0, pendingFirst = 0.0; bool soundPending = false;
     juce::int64 soundFingerprint() const;
@@ -395,6 +402,9 @@ private:
     int keepCCPrev = 0;
     std::atomic<float>* pKeepCC = nullptr;
     std::unique_ptr<KeepPoller> keepPoller;
+    juce::String takeGroupName, trackName, trackColour;
+    const juce::String instanceId { juce::Uuid().toDashedString() };
+    vane::keepanswer::CallWatcher groupCalls;
     juce::Array<LibraryEntry>               library;          // parsed once at construction
     void parseLibraryManifest();
     // Active loaded table: shared_ptr keeps this instance's table alive; the

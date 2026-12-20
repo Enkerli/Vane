@@ -9,5 +9,24 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Vane's page lives in mtilt-suite (apps/vane). A change that spans both repos is pushed under one branch
+  # name in each, so the page comes from mtilt-suite's branch of this name when there is one, else its main.
+  suite-ref:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.pick.outputs.ref }}
+    steps:
+      - id: pick
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          if git ls-remote --exit-code --heads https://github.com/Enkerli/mtilt-suite.git "$BRANCH" >/dev/null 2>&1; then
+            echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"; echo "page from mtilt-suite's $BRANCH"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"; echo "page from mtilt-suite's main"
+          fi
   build:
+    needs: suite-ref
     uses: Enkerli/enkerli-juce/.github/workflows/build-plugin.yml@main
+    with:
+      music-suite-ref: ${{ needs.suite-ref.outputs.ref }}

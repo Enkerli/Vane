@@ -299,7 +299,37 @@ void VaneProcessor::keepTake (double seconds)
     req.seconds = seconds;
     req.soundName = presetManager.getCurrentPresetName();
     req.stateXml = stateXmlForTake();
-    takes.keep (req, [this] (juce::var take) { if (onTakeKept) onTakeKept (take); });
+    req.group = takeGroupName;
+    req.title = {};
+    req.instance = instanceId;
+    takes.keep (req, [this] (juce::var take) {
+        // a group take closes once its members have had their time: then its library item is written
+        if (take.hasProperty ("answerByNs")) takes.closeLater (juce::File (take.getProperty ("path", "").toString()), (juce::int64) take.getProperty ("answerByNs", 0));
+        if (onTakeKept) onTakeKept (take);
+    });
+}
+
+void VaneProcessor::updateTrackProperties (const TrackProperties& p)
+{
+    trackName = p.name.value_or (juce::String()).trim();
+    trackColour = p.colourARGB.has_value() ? "#" + juce::String::toHexString ((int) (*p.colourARGB & 0xffffffu)).paddedLeft ('0', 6)
+                                           : juce::String();
+}
+
+void VaneProcessor::answerGroupCalls()
+{
+    takes.closeDue();
+    const auto calls = groupCalls.fresh();   // (read even without a group: setting one later doesn't answer old calls)
+    if (takeGroupName.isEmpty()) return;
+    for (const auto& c : calls)
+    {
+        vane::TakeKeeper::Member me;
+        me.group = takeGroupName; me.trackName = trackName; me.trackColour = trackColour; me.instance = instanceId;
+        me.soundName = presetManager.getCurrentPresetName(); me.stateXml = stateXmlForTake();
+        takes.answer (c, me, [] (juce::var part) {
+            if (part.hasProperty ("error")) DBG ("Vane: couldn't add its part to a group take: " << part.getProperty ("error", "").toString());
+        });
+    }
 }
 
 void VaneProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -1224,6 +1254,7 @@ void VaneProcessor::getStateInformation(juce::MemoryBlock& dest)
     // Routing-format version tag.  v2 = generic mod slots are the routing source
     // of truth.  Its absence on load marks a pre-slot preset to migrate.
     state.setProperty("routingV", 2, nullptr);
+    if (takeGroupName.isNotEmpty()) state.setProperty("takeGroup", takeGroupName, nullptr);   // the session's, not a preset's
     auto xml = state.createXml();
     copyXmlToBinary(*xml, dest);
 }
@@ -1301,7 +1332,12 @@ void VaneProcessor::setStateInformation(const void* data, int size)
 {
     stateNotifier.restored();   // a load is the new starting point, not an edit
     if (auto xml = getXmlFromBinary(data, size))
+    {
+        // the Group comes back with a session; a take's or a preset's state has none and leaves it as it is
+        if (xml->hasAttribute ("takeGroup")) takeGroupName = xml->getStringAttribute ("takeGroup").substring (0, 40);
+        xml->removeAttribute ("takeGroup");   // (never into the parameters' state, so never into a preset)
         loadStateXml(*xml);
+    }
 }
 
 // Everything a saved state brings back, whatever its route (DAW project, preset browser,

@@ -354,7 +354,14 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
            #else
             const bool share = false;
            #endif
-            owner->webView.emitEventIfBrowserIsVisible ("takes", makeObj ({ { "takes", vane::TakeKeeper::list() }, { "share", share } }));
+            owner->webView.emitEventIfBrowserIsVisible ("takes", makeObj ({ { "takes", vane::TakeKeeper::list() }, { "share", share },
+                                                                            { "group", owner->proc.takeGroup() } }));
+        })
+        // Group (group takes, LIBRARY_SPEC §8.5): the name shared with the pieces this Vane plays with
+        .withEventListener ("setTakeGroup", [owner] (const Array<var>& a) {
+            if (a.isEmpty()) return;
+            owner->proc.setTakeGroup (a[0].getProperty ("group", "").toString());
+            owner->webView.emitEventIfBrowserIsVisible ("takeGroup", makeObj ({ { "group", owner->proc.takeGroup() } }));
         })
         .withEventListener ("openTake", [owner] (const Array<var>& a) {
             if (a.isEmpty()) return;
