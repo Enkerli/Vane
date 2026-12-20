@@ -47,3 +47,42 @@ public:
 };
 
 static PresetFactsTests presetFactsTests;
+
+// A new plug-in instance starts on the latest preset: the one last loaded or saved, else the
+// newest of the user's own, else none (the defaults).
+class LatestPresetTests : public juce::UnitTest
+{
+public:
+    LatestPresetTests() : juce::UnitTest ("LatestPreset", "Vane") {}
+
+    void runTest() override
+    {
+        using PF = PresetManager::PresetFile;
+        auto list = [] (std::initializer_list<PF> l) { juce::Array<PF> a; for (const auto& f : l) a.add (f); return a; };
+        const auto t0 = juce::Time (2026, 11, 1, 12, 0);
+        const auto day = juce::RelativeTime::days (1.0);
+        const auto files = list ({ { "Breathy", t0 }, { "Reedy", t0 + day }, { "Factory Sax", t0 + day + day } });
+        const juce::StringArray factory { "Factory Sax" };
+
+        beginTest ("the noted preset wins over a newer file");
+        expectEquals (PresetManager::chooseLatest ("Breathy", files, factory), juce::String ("Breathy"));
+
+        beginTest ("a noted factory preset still wins");
+        expectEquals (PresetManager::chooseLatest ("Factory Sax", files, factory), juce::String ("Factory Sax"));
+
+        beginTest ("with no note, the newest of the user's own, not a factory file");
+        expectEquals (PresetManager::chooseLatest ({}, files, factory), juce::String ("Reedy"));
+
+        beginTest ("a noted preset that was deleted falls back to the newest");
+        expectEquals (PresetManager::chooseLatest ("Gone", files, factory), juce::String ("Reedy"));
+
+        beginTest ("only factory presets, or none: the defaults");
+        expectEquals (PresetManager::chooseLatest ({}, list ({ { "Factory Sax", t0 } }), factory), juce::String());
+        expectEquals (PresetManager::chooseLatest ({}, list ({}), factory), juce::String());
+
+        beginTest ("a tie picks the same preset every time");
+        expectEquals (PresetManager::chooseLatest ({}, list ({ { "B", t0 }, { "A", t0 } }), {}), juce::String ("A"));
+    }
+};
+
+static LatestPresetTests latestPresetTests;

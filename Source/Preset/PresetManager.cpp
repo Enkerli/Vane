@@ -57,8 +57,10 @@ void PresetManager::savePreset(const juce::String& name)
 
     auto file = dir.getChildFile(name + fileExtension);
     auto xml  = state.createXml();
-    if (xml && xml->writeTo(file))
+    if (xml && xml->writeTo(file)) {
         currentPresetName = name;
+        noteLatest (name);
+    }
 }
 
 void PresetManager::loadPreset(const juce::String& name)
@@ -73,7 +75,73 @@ void PresetManager::loadPreset(const juce::String& name)
         else { vane::reedmodel::upgrade(*xml); apvts.replaceState(juce::ValueTree::fromXml(*xml)); }
         apvts.state.setProperty("presetName", name, nullptr);   // authoritative name
         currentPresetName = name;
+        noteLatest (name);
     }
+}
+
+// ── The latest preset (see the header) ────────────────────────────────────────
+
+juce::File PresetManager::getLatestPresetNote() const
+{
+    return getPresetsDirectory().getParentDirectory().getChildFile ("LastPreset.txt");
+}
+
+void PresetManager::noteLatest (const juce::String& name) const
+{
+    if (name.isEmpty()) return;
+    const auto note = getLatestPresetNote();
+    note.getParentDirectory().createDirectory();
+    note.replaceWithText (name);
+}
+
+juce::StringArray PresetManager::factoryPresetNames()
+{
+    juce::StringArray names;
+#if VANE_HAS_FACTORY_PRESETS
+    for (int i = 0; i < BinaryDataPresets::namedResourceListSize; ++i)
+        names.add (juce::String (BinaryDataPresets::originalFilenames[i])
+                       .upToLastOccurrenceOf (fileExtension, false, true));
+#endif
+    return names;
+}
+
+juce::String PresetManager::chooseLatest (const juce::String& noted,
+                                          const juce::Array<PresetFile>& files,
+                                          const juce::StringArray& factoryNames)
+{
+    if (noted.isNotEmpty())
+        for (const auto& f : files)
+            if (f.name == noted) return noted;
+
+    const PresetFile* newest = nullptr;
+    for (const auto& f : files)
+    {
+        if (factoryNames.contains (f.name)) continue;
+        if (newest == nullptr || f.saved > newest->saved
+            || (f.saved == newest->saved && f.name < newest->name))   // a tie: the same pick each time
+            newest = &f;
+    }
+    return newest != nullptr ? newest->name : juce::String();
+}
+
+juce::String PresetManager::getLatestPresetName() const
+{
+    juce::Array<PresetFile> files;
+    for (const auto& f : getPresetsDirectory().findChildFiles (juce::File::findFiles, false,
+                                                               juce::String ("*") + fileExtension))
+        files.add ({ f.getFileNameWithoutExtension(), f.getLastModificationTime() });
+
+    const auto note = getLatestPresetNote();
+    const auto noted = note.existsAsFile() ? note.loadFileAsString().trim() : juce::String();
+    return chooseLatest (noted, files, factoryPresetNames());
+}
+
+bool PresetManager::loadLatestPreset()
+{
+    const auto name = getLatestPresetName();
+    if (name.isEmpty()) return false;
+    loadPreset (name);
+    return currentPresetName == name;
 }
 
 juce::var PresetManager::factsFromState(const juce::XmlElement& stateIn)
