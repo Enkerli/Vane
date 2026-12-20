@@ -6,7 +6,7 @@
 // in front of it such as Flue) and what it played (its audio output), so a phrase can be kept after it was
 // played. Keep writes a take: the MIDI, the audio and the settings that made it.
 //
-//   <Music>/Vane/Takes/<date time> <Sound>/   (iOS: <Documents>/Takes/...)
+//   <Music>/Vane/Takes/<date time> <Sound>/   (iPad: <App Group>/Takes/Vane/..., else <Documents>/Takes/...)
 //     take.mid         the MIDI as it arrived, as a type-0 file; it starts with a marker naming the Sound,
 //                      at the host's tempo when it has one (else 120 bpm) and its time signature if it has
 //                      one, its times matching take.wav
@@ -192,6 +192,10 @@ public:
     {
         if (folderOverride != juce::File()) return folderOverride;
        #if JUCE_IOS
+        // In the suite's App Group (useAppGroup() set it): <group>/Takes/<build name>, where the Take Player and
+        // every other suite app look. Without the group, the app's own Documents/Takes, as before.
+        if (! vane::suitelib::shared::sharedContainerSlot().empty())
+            return vane::suitelib::toFile (vane::suitelib::shared::takesDir()).getChildFile (VANE_DATA_FOLDER);
         return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Takes");
        #else
         return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile (VANE_DATA_FOLDER).getChildFile ("Takes");
