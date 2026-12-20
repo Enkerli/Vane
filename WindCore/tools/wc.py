@@ -55,7 +55,7 @@ def held(note, breath=0.6, dur=1.2, ramp=0.03):
             (0.05 + dur + 0.03, "off", note), (0.05 + dur + 0.3, "end", 0)]
 
 
-def render(events, out=None, params=None, cal=True, rate=48000, probe=None, controls=None, curves=True, voice=None, voice_log=None):
+def render(events, out=None, params=None, cal=True, rate=48000, probe=None, controls=None, curves=True, voice=None, voice_log=None, extra=None):
     build()
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
         for e in sorted(events, key=lambda e: e[0]):
@@ -83,6 +83,7 @@ def render(events, out=None, params=None, cal=True, rate=48000, probe=None, cont
         cmd += ["--controls", ",".join("%s=%r" % kv for kv in controls.items()) or ","]
     for k, v in (params or {}).items():
         cmd.append(f"{k}={v}")
+    cmd += list(extra or [])
     subprocess.check_call(cmd)
     x = read_wav(out)[0]
     os.unlink(evp)
