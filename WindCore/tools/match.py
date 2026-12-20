@@ -3,6 +3,7 @@ import warnings; warnings.filterwarnings("ignore")
 
    usage: match.py take.mid target.(wav|m4a|aif|mp3) [out=DIR] [gens=40] [pop=16] [seed=1]
                    [start=controls.json] [hold=other.mid:other.wav,...] [free=id,id,...] [jobs=4] [chain=vane|windcore] [name=...]
+                   [measure=listen|mel] [w.shape=1 w.brightness=1 w.tilt=0.5 w.attack=0.5 w.noise=0.5 w.level=0.25] [guard=1]
 
 What it does, in order:
   1. Reads the take's notes and breath (CC2, 14-bit when CC34 is there) and its recorded audio.
@@ -28,7 +29,7 @@ from multiprocessing import Pool
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import wc
+import wc, listen
 
 RATE = 24000                 # renders and features at 24 kHz: everything that shapes the patch is below 10 kHz
 HOP, NFFT, NMEL = 240, 1024, 48
@@ -105,12 +106,29 @@ def brightness(F):
 
 class Target:
     """A recorded take's sound, ready to compare with renders of the same notes and breath."""
-    def __init__(self, events, audio, shift=None):
+    def __init__(self, events, audio, shift=None, mode="listen", weights=None, guard=True):
         self.events = events
         self.F = features(audio)
         self.ref = np.percentile(loudness(self.F), 99)
         self.breath = breath_track(events, len(self.F))
         self.shift = 0 if shift is None else shift
+        self.mode = mode                              # "listen": listen.py's measures; "mel": the first, whole-frame measure
+        self.weights = dict(listen.DEFAULT_WEIGHTS, **(weights or {}))
+        self.guard = guard                            # a measure that ends worse than it started costs extra
+        self.d0 = None; self._tp = None
+
+    def profile(self):
+        if self._tp is None or self._tp[0] != self.shift:
+            self._tp = (self.shift, listen.Profile(self.F, self.events, CENTRES, self.shift))
+        return self._tp[1]
+
+    def measures(self, R):
+        """listen.py's named measures for a render (its mel frames) against this take."""
+        return listen.compare(self.profile(), listen.Profile(R, self.events, CENTRES))
+
+    def set_start(self, R):
+        """The starting patch's measures: every later score is a share of these."""
+        self.d0 = self.measures(R); return self.d0
 
     def align(self, R):
         """Frames to move the target by so its loudness lines up with a render's (within half a second)."""
@@ -130,6 +148,17 @@ class Target:
         n = min(len(T), len(R)); return T[:n], R[:n], self.breath[:n]
 
     def distance(self, R, detail=False):
+        if self.mode == "listen":
+            d = self.measures(R); d0 = self.d0 or d
+            f = listen.score(d, d0, self.weights)
+            if self.guard:
+                f += 0.5 * sum(listen.worse(d, d0, self.weights).values())
+            if not detail: return f
+            return f, dict(score=round(f, 3), **{k: round(v, 3) for k, v in d.items()},
+                           **{"start_" + k: round(v, 3) for k, v in d0.items()})
+        return self.mel_distance(R, detail)
+
+    def mel_distance(self, R, detail=False):
         T, R, br = self.frames(R)
         floor = self.ref - 60
         T = np.maximum(T, floor)
@@ -219,8 +248,9 @@ class CMA:
 def fit(events, tgt, start, free, gens=40, pop=16, seed=1, jobs=4, hold=(), out=None, truth=None, log=print):
     """Bring the patch toward the target. Returns the history (one row per generation)."""
     patch = dict(start)
-    tgt.align(features(render(events, patch)))
-    for h in hold: h[1].align(features(render(h[0], patch)))
+    R0 = features(render(events, patch)); tgt.align(R0); tgt.set_start(R0)
+    for h in hold:
+        H0 = features(render(h[0], patch)); h[1].align(H0); h[1].set_start(H0)
     es = CMA([patch[k] for k in free], 0.18, pop, seed)
     best_f, best = _score((events, patch, tgt)), dict(patch)
     steps = sorted({0, 1, 3, 6, 12, 25, gens})
@@ -233,7 +263,7 @@ def fit(events, tgt, start, free, gens=40, pop=16, seed=1, jobs=4, hold=(), out=
         if out and g in steps:
             x = render(events, best); os.makedirs(os.path.join(out, "steps"), exist_ok=True)
             wc.write_wav16(os.path.join(out, "steps", "gen%03d.wav" % g), x * 0.5 / max(1e-6, np.abs(x).max()), RATE)
-        msg = "gen %3d  distance %6.2f dB" % (g, f)
+        msg = ("gen %3d  score %5.3f (1 = the start)" if tgt.mode == "listen" else "gen %3d  distance %6.2f dB") % (g, f)
         if hold: msg += "   held out " + " ".join("%6.2f" % v for v in row["held_out"])
         if truth: msg += "   patch error %.3f" % row["patch_error"]
         log(msg)
@@ -242,10 +272,10 @@ def fit(events, tgt, start, free, gens=40, pop=16, seed=1, jobs=4, hold=(), out=
     note(0, best_f)
     with Pool(jobs) as pool:
         for g in range(1, gens + 1):
-            X = es.ask()
+            X = np.vstack([es.ask(), es.m[None, :]])          # the generation, and the search's own centre
             cands = [dict(patch, **{k: float(v) for k, v in zip(free, x)}) for x in X]
             f = np.array(pool.map(_score, [(events, c, tgt) for c in cands]))
-            es.tell(f)
+            es.tell(f[:-1])
             i = int(np.argmin(f))
             if f[i] < best_f: best_f, best = float(f[i]), cands[i]
             note(g, best_f)
@@ -254,7 +284,7 @@ def fit(events, tgt, start, free, gens=40, pop=16, seed=1, jobs=4, hold=(), out=
 
 # ---------------------------------------------------------------- outputs
 
-def svg_curve(hist, path, title):
+def svg_curve(hist, path, title, unit="dB"):
     W, H, L, B = 640, 300, 56, 40
     series = [("this take", [r["distance"] for r in hist], "#2a6fdb")]
     if hist and "held_out" in hist[0]:
@@ -267,7 +297,7 @@ def svg_curve(hist, path, title):
            '<text x="%d" y="12">%s</text>' % (L, title)]
     for k in range(5):
         v = lo + (hi - lo) * k / 4
-        out.append('<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" stroke="#ccc"/><text x="4" y="%.1f">%.1f dB</text>' % (L, W - 16, Y(v), Y(v), Y(v) + 4, v))
+        out.append('<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" stroke="#ccc"/><text x="4" y="%.1f">%.2f %s</text>' % (L, W - 16, Y(v), Y(v), Y(v) + 4, v, unit))
     for name, s, col in series:
         pts = " ".join("%.1f,%.1f" % (X(i), Y(v)) for i, v in enumerate(s))
         out.append('<polyline fill="none" stroke="%s" stroke-width="2" points="%s"/>' % (col, pts))
@@ -292,6 +322,21 @@ def write_preset(path, name, patch):
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n\n<Vane presetName="%s" routingV="2">\n%s\n</Vane>\n' % (name, body))
 
 
+def spectrograms(out, audio, events, start, best):
+    """The take, the start and the fitted patch as three spectrograms in one picture (needs matplotlib)."""
+    try:
+        import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
+    except ImportError:
+        return
+    rows = [("the take", features(read_audio(audio))), ("start", features(render(events, start))), ("fitted", features(render(events, best)))]
+    fig, ax = plt.subplots(3, 1, figsize=(11, 6.6), sharex=True)
+    for a, (title, F) in zip(ax, rows):
+        F = F - np.percentile(F, 99.5)
+        a.imshow(np.maximum(F.T, -70), origin="lower", aspect="auto", cmap="magma", extent=[0, len(F) * HOP / RATE, 0, NMEL])
+        a.set_title(title, fontsize=9, loc="left"); a.set_yticks([])
+    ax[-1].set_xlabel("seconds"); plt.tight_layout(); plt.savefig(os.path.join(out, "spectrograms.png"), dpi=80); plt.close(fig)
+
+
 def main(argv):
     pos = [a for a in argv if "=" not in a]; kv = dict(a.split("=", 1) for a in argv if "=" in a)
     if len(pos) < 2: sys.exit(__doc__)
@@ -303,10 +348,13 @@ def main(argv):
     if "start" in kv: start.update(json.load(open(kv["start"])))
     free = kv["free"].split(",") if "free" in kv else [k for k in start if k not in LIFE]
     events = wc.midi_events(mid)
-    tgt = Target(events, read_audio(audio))
+    mode = kv.get("measure", "listen")
+    weights = {k[2:]: float(v) for k, v in kv.items() if k.startswith("w.")}
+    guard = kv.get("guard", "1") != "0"
+    tgt = Target(events, read_audio(audio), mode=mode, weights=weights, guard=guard)
     hold = []
     for pair in filter(None, kv.get("hold", "").split(",")):
-        m, a = pair.split(":"); ev = wc.midi_events(m); hold.append((ev, Target(ev, read_audio(a))))
+        m, a = pair.split(":"); ev = wc.midi_events(m); hold.append((ev, Target(ev, read_audio(a), mode=mode, weights=weights, guard=guard)))
     t0 = time.time()
     hist, best = fit(events, tgt, start, free, int(kv.get("gens", 40)), int(kv.get("pop", 16)), int(kv.get("seed", 1)),
                      int(kv.get("jobs", os.cpu_count() or 4)), hold, out)
@@ -314,16 +362,27 @@ def main(argv):
     _, after = tgt.distance(features(render(events, best)), detail=True)
     json.dump({k: round(v, 4) for k, v in best.items()}, open(os.path.join(out, "fitted.controls.json"), "w"), indent=1)
     write_preset(os.path.join(out, name + " fitted.vanepreset"), name + " fitted", best)
-    svg_curve(hist, os.path.join(out, "curve.svg"), "Distance to the recorded take, by generation")
+    svg_curve(hist, os.path.join(out, "curve.svg"), "Score against the recorded take, by generation",
+              "" if mode == "listen" else "dB")
+    spectrograms(out, audio, events, start, best)
     with open(os.path.join(out, "report.md"), "w") as f:
         f.write("# %s: WindCore moved toward the recording\n\n" % name)
-        f.write("%d generations, %d renders, %.0f s.\n\n" % (len(hist) - 1, hist[-1]["renders"], time.time() - t0))
-        f.write("| | start | fitted |\n|---|---|---|\n")
-        for k in ("distance", "spectrum"): f.write("| %s (dB) | %s | %s |\n" % (k, before.get(k), after.get(k)))
-        for k in ("brightness", "loudness"):
-            tb = after.get("breath_response", {}).get("target_" + k)
-            f.write("| %s change, soft to full breath (target %s) | %s | %s |\n" % (k, tb, before.get("breath_response", {}).get("render_" + k), after.get("breath_response", {}).get("render_" + k)))
-        if hold: f.write("| held-out takes (dB) | %s | %s |\n" % (hist[0]["held_out"], hist[-1]["held_out"]))
+        f.write("%d generations, %d renders, %.0f s. Measure: %s.\n\n" % (len(hist) - 1, hist[-1]["renders"], time.time() - t0, mode))
+        if mode == "listen":
+            w = tgt.weights
+            f.write("| measure (listen.py) | weight | start | fitted | fitted / start |\n|---|---|---|---|---|\n")
+            worse = []
+            for k in listen.MEASURES + ("silent",):
+                a, b = before.get(k), after.get(k)
+                r = (b / a) if a else float("nan")
+                if k in listen.worse(after, before, w): worse.append(k)
+                f.write("| %s | %s | %.3f | %.3f | %.2f |\n" % (k, w.get(k, "-"), a, b, r))
+            f.write("\nScore %.3f at the start, %.3f fitted (lower is closer).\n" % (before["score"], after["score"]))
+            f.write("Measures that ended worse than they started: %s.\n\n" % (", ".join(worse) if worse else "none"))
+        else:
+            f.write("| | start | fitted |\n|---|---|---|\n")
+            for k in ("distance", "spectrum"): f.write("| %s (dB) | %s | %s |\n" % (k, before.get(k), after.get(k)))
+        if hold: f.write("| held-out takes | %s | %s |\n" % (hist[0]["held_out"], hist[-1]["held_out"]))
         if "breath.curve" in best:
             f.write("\nBreath curve to set upstream (Flue or the Breath Router): breath to the power %.2f "
                     "(1 is straight, under 1 lifts soft breath).\n" % breath_curve(best))
