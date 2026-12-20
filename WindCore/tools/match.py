@@ -2,7 +2,7 @@ import warnings; warnings.filterwarnings("ignore")
 """Move a WindCore patch toward a take: the take's own notes and breath, its recorded sound as the target.
 
    usage: match.py take.mid target.(wav|m4a|aif|mp3) [out=DIR] [gens=40] [pop=16] [seed=1]
-                   [start=controls.json] [hold=other.mid:other.wav,...] [free=id,id,...] [jobs=4] [chain=vane|windcore]
+                   [start=controls.json] [hold=other.mid:other.wav,...] [free=id,id,...] [jobs=4] [chain=vane|windcore] [name=...]
 
 What it does, in order:
   1. Reads the take's notes and breath (CC2, 14-bit when CC34 is there) and its recorded audio.
@@ -295,7 +295,8 @@ def write_preset(path, name, patch):
 def main(argv):
     pos = [a for a in argv if "=" not in a]; kv = dict(a.split("=", 1) for a in argv if "=" in a)
     if len(pos) < 2: sys.exit(__doc__)
-    mid, audio = pos[:2]; name = os.path.splitext(os.path.basename(mid))[0]
+    mid, audio = pos[:2]; name = kv.get("name") or os.path.splitext(os.path.basename(mid))[0]
+    if name == "take": name = os.path.basename(os.path.dirname(os.path.abspath(mid)))      # a take folder's take.mid
     out = kv.get("out", os.path.join(wc.ROOT, "build", "match", name)); os.makedirs(out, exist_ok=True)
     wc.build()
     start = default_patch(kv.get("chain", "vane") == "vane")
