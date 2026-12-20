@@ -92,6 +92,49 @@ attack 0.75, level 0.34, brightness and tilt 0.99 and 0.98). Fitting by all the 
 worse on the unheard phrases, so by default only shape leads and the rest are shown, guarded and yours to
 weight. None of this replaces listening: the chooser is how the ear decides.
 
+## Words: glassy, woody, breathy (2026-12-20, later)
+
+Alex asked whether the model could learn what words like "glassy" mean from his answers. `words.py` and
+`teach.py` do it for patches, with the same method as the suite's lines (mtilt-suite `docs/DESCRIPTORS.md`): a
+word is a score over named features of how a patch sounds, fitted to answers to small questions (which is more
+glassy, the most glassy of four, is this glassy), asked where the word is least sure.
+
+Every patch plays the same short phrase (a held note that swells and fades with breath, three short notes, a
+held high note), so differences come from the patch. Fifteen features, each with a name: brightness, air above
+4 kHz, spectral slope, purity (partials over noise), breath noise between the partials above 1.5 kHz, upper
+partials (6th to 16th), fundamental, hollowness (odd over even partials), quickness of attack, bite at the attack,
+opening up with breath, noise rising with breath, wavering, spread, and ring after a note ends. Every control
+can move when it asks, the Life controls included.
+
+A scripted listener stood in for Alex: a hidden idea of glassy (more upper partials and purity, less breath noise
+and wavering, a quicker attack, less fundamental) and an ear that agrees with its own idea 87% of the time. On
+240 patches around WindCore's defaults, mean of eight runs, the word agreed with the hidden idea on 2,000 pairs it
+was never asked about:
+
+| answers | 5 | 10 | 20 | 30 | 40 | 60 |
+|---|---|---|---|---|---|---|
+| pairs chosen where the word is least sure | 67% | 79% | 85% | 86% | 87% | 91% |
+| pairs chosen at random | 68% | 76% | 83% | 86% | 88% | 89% |
+
+After 40 answers it said glassy means more upper partials, less breath noise in the top, more bite at the attack,
+less wavering, less hollowness and more purity (its weights matched the hidden idea's at 0.81).
+
+**Looking past what it was asked about.** `words.search` runs the same CMA-ES on the word's score, kept near the
+sounds the word was taught on. From the default patch, it found one the hidden idea rates glassier than every
+patch in the pool (4.09, against 2.53 for the pool's best and 0.34 for the start).
+
+**Leaning toward a word while fitting a take.** steer.py's "Lean toward a word" adds the word to the take's score.
+Fitting bench phrase A (a hidden patch as the take), 30 generations:
+
+| lean | the take, against where it started (lower is closer) | glassy, by the hidden idea |
+|---|---|---|
+| none | 0.50 | -0.86 |
+| 1 | 0.72 | 2.02 |
+| 2 | 0.77 | 2.02 |
+
+So the word trades some closeness for its colour, as a musicker asking for "this sound, but glassier" would want.
+A real ear will be less tidy than a hidden rule; the page shows how tidy, as agreement when each answer is left out.
+
 ## Running it
 
 From the Vane folder, with numpy and mido installed and ffmpeg on the path:
@@ -100,6 +143,8 @@ From the Vane folder, with numpy and mido installed and ffmpeg on the path:
 python3 WindCore/tools/match_check.py <take.mid> out=build/match/check
 python3 WindCore/tools/match.py <take.mid> <take audio> out=build/match/<name> gens=80 pop=24
 python3 WindCore/tools/steer.py <take.mid> <take audio>      # then open http://localhost:8765
+python3 WindCore/tools/teach.py                              # then open http://localhost:8768
+python3 WindCore/tools/steer.py <take.mid> <take audio> words=WindCore/build/words   # with words to lean toward
 ```
 
 Options: `measure=listen|mel`, `w.shape= w.brightness= w.tilt= w.attack= w.noise= w.level=` (weights),
@@ -109,7 +154,9 @@ Options: `measure=listen|mel`, `w.shape= w.brightness= w.tilt= w.attack= w.noise
 
 Outputs in `out=`: `progress.json`, `steps/gen*.wav` (the patch as it was at generations 0, 1, 3, 6, 12, 25 and
 the last), `curve.svg`, `spectrograms.png` (with matplotlib), `report.md`, `fitted.controls.json`, and
-`<name> fitted.vanepreset`. steer.py writes its candidates, `kept/` and `choices.jsonl` in `build/steer/<name>`.
+`<name> fitted.vanepreset`. steer.py writes its candidates, `kept/` and `choices.jsonl` in `build/steer/<name>`. teach.py keeps words
+(`<word>.json`), the patches it asked about (`patches.json`), `kept/` presets and `choices.jsonl` in
+`WindCore/build/words`; `start=controls.json` starts it from a kept or fitted patch.
 
 The preset has not been loaded in Vane yet. It turns WindCore on, sets the Wind controls, the filter and slot
 4, and zeroes the other routes that move the filter (slide, expression, pressure, velocity, breath to
