@@ -1,7 +1,7 @@
 import warnings; warnings.filterwarnings("ignore")
 """Steer a patch toward a take by ear: a page on your own computer where you hear candidates and rank them.
 
-   usage: steer.py take.mid take-audio [out=DIR] [port=8765] [start=controls.json] [chain=vane|windcore]
+   usage: steer.py take.mid take-audio [out=DIR] [port=8765] [start=controls.json] [chain=vane|windcore] [words=DIR]
    then open http://localhost:8765 (any browser; nothing leaves the machine, the page talks only to this script)
 
 A round goes like this. The search (match.py's CMA-ES) draws a generation of patches, scores them with
@@ -18,7 +18,10 @@ Ways to steer, all on the page:
     it runs on its own;
   - pin: hold a control where it is, so the search leaves it alone;
   - keep: save a candidate as a Vane preset and its controls (out/kept/);
-  - back: return to the search as it was before your last round.
+  - back: return to the search as it was before your last round;
+  - lean toward a word: with words= (the folder teach.py keeps words in), a word you've taught (glassy, woody...)
+    is added to the score, as strongly as you set it, so the search looks for patches near the take that the word
+    also scores high. Each candidate shows its score for the word.
 
 Every round, ranking and keep is written to out/choices.jsonl, a choice record in the suite's sense: what was
 offered, what you kept, in what order, with the measures. That log is what a later model learns your ear from.
@@ -28,11 +31,25 @@ import numpy as np
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from multiprocessing import Pool
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-import wc, match, listen
+import wc, match, listen, words
+
+
+def _lean_score(args):
+    """The take's score, less a share of a word's score when leaning toward a word (the word heard on words.PHRASE)."""
+    events, patch, tgt, word, strength = args
+    d = match._score((events, patch, tgt))
+    if word is None or strength <= 0 or d >= 99: return d
+    try:
+        _, f = words.render_features(patch)
+    except Exception:
+        return d
+    if f["speaks"] < 0.85: return d + 1.0
+    return d - strength * 0.15 * float(np.clip(word.score(words.vector(f)), -4, 4))
 
 
 class Session:
-    def __init__(self, mid, audio, out, start, free, jobs):
+    def __init__(self, mid, audio, out, start, free, jobs, words_dir=None):
+        self.words_dir = words_dir; self.word = None; self.strength = 0.0
         self.out = out; os.makedirs(os.path.join(out, "cands"), exist_ok=True); os.makedirs(os.path.join(out, "kept"), exist_ok=True)
         self.events = wc.midi_events(mid); self.audio = audio
         self.tgt = match.Target(self.events, match.read_audio(audio))
@@ -71,13 +88,17 @@ class Session:
         self.write_audio(name, x); self.spectrogram(name, F)
         _, d = self.tgt.distance(F, detail=True)
         ratios = {k: round(d[k] / max(d["start_" + k], 1e-3), 2) for k in listen.MEASURES}
-        return dict(id=name, audio="cands/%s.wav" % name, image="cands/%s.png" % name, score=d["score"], ratios=ratios,
+        ws = None
+        if self.word is not None:
+            _, wf = words.render_features(patch); ws = round(self.word.score(words.vector(wf)), 2) if wf["speaks"] >= 0.85 else None
+        return dict(id=name, audio="cands/%s.wav" % name, image="cands/%s.png" % name, score=d["score"], ratios=ratios, word=ws,
                     patch={k: round(v, 3) for k, v in patch.items()})
 
     # -- the search
     def scores(self, X):
         cands = [self.patch_of(x) for x in X]
-        return cands, np.array(self.pool.map(match._score, [(self.events, c, self.tgt) for c in cands]))
+        w = self.word if self.strength > 0 else None
+        return cands, np.array(self.pool.map(_lean_score, [(self.events, c, self.tgt, w, self.strength) for c in cands]))
 
     def new_round(self):
         """Draw a generation, score it, and show four: the best and three spread across the rest."""
@@ -122,6 +143,26 @@ class Session:
         self.tgt.weights.update({k: float(v) for k, v in w.items() if k in listen.MEASURES})
         self.record("weights", weights=dict(self.tgt.weights))
 
+    def word_list(self):
+        if not self.words_dir or not os.path.isdir(self.words_dir): return []
+        out = []
+        for f in sorted(os.listdir(self.words_dir)):
+            if not f.endswith(".json") or f == "patches.json": continue
+            try:
+                d = json.load(open(os.path.join(self.words_dir, f)))
+                if d.get("kind") == "descriptor" and d.get("domain") == "patch" and d.get("answers"): out.append(d["word"])
+            except Exception:
+                pass
+        return out
+
+    def set_lean(self, word, strength):
+        """Lean toward a taught word (or none), as strongly as strength (0 to 2)."""
+        self.strength = float(np.clip(strength, 0, 2))
+        if not word or word not in self.word_list(): self.word = None; self.strength = 0.0
+        else: self.word = words.Word(word, os.path.join(self.words_dir, word.replace(" ", "-") + ".json"))
+        self.record("lean", word=self.word.word if self.word else None, strength=self.strength)
+        self.new_round()
+
     def set_pinned(self, names):
         self.pinned = set(n for n in names if n in self.start); self.record("pin", pinned=sorted(self.pinned))
 
@@ -133,7 +174,9 @@ class Session:
     def state(self):
         return dict(round=self.round, take=dict(audio="cands/take.wav", image="cands/take.png"), start=self.start_view,
                     cands=self.cands, weights=self.tgt.weights, pinned=sorted(self.pinned), controls=self.free,
-                    kept=self.kept, spread=round(float(self.es.s), 3), history=self.history[-60:], can_back=bool(self.undo))
+                    kept=self.kept, spread=round(float(self.es.s), 3), history=self.history[-60:], can_back=bool(self.undo),
+                    words=self.word_list(), word=self.word.word if self.word else None, strength=self.strength,
+                    meaning=self.word.meaning(4) if self.word else [])
 
 
 PAGE = r"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Steer a patch</title>
@@ -161,6 +204,9 @@ details{margin:.6rem 0} .pins{columns:4;font-size:.8rem}
  <span class="muted" id="info"></span>
 </div>
 <details><summary>What counts when it runs on its own</summary><div id="weights" class="row"></div></details>
+<details id="leanbox"><summary>Lean toward a word</summary><div class="row"><select id="lean"></select>
+ <label>how much <input id="strength" type="range" min="0" max="2" step="0.25" value="1"></label><button id="setlean">Use</button>
+ <span class="muted" id="leaninfo"></span></div></details>
 <details><summary>Pin controls (the search leaves them alone)</summary><div id="pins" class="pins"></div></details>
 <div id="kept" class="muted"></div>
 <script>
@@ -173,7 +219,7 @@ function draw(){
  document.getElementById("takeimg").src=S.take.image+"?"+S.round; document.getElementById("takeaudio").src=S.take.audio;
  document.getElementById("cands").innerHTML=S.cands.map((c,i)=>`<div class="card"><div class="rank" data-i="${i}">${order.includes(i)?order.indexOf(i)+1:"·"}</div>
   <div><img src="${c.image}?${S.round}"><audio controls src="${c.audio}?${S.round}"></audio></div>
-  <div class="bars">${bars(c.ratios)}<button data-keep="${i}">Keep</button></div></div>`).join("");
+  <div class="bars">${bars(c.ratios)}${c.word!==null&&c.word!==undefined?`<div class="muted">${S.word}: ${c.word}</div>`:""}<button data-keep="${i}">Keep</button></div></div>`).join("");
  document.querySelectorAll(".rank").forEach(e=>e.onclick=()=>{const i=+e.dataset.i;order=order.includes(i)?order.filter(x=>x!==i):[...order,i];draw();});
  document.querySelectorAll("[data-keep]").forEach(e=>e.onclick=()=>call("/keep",{i:+e.dataset.keep}));
  document.getElementById("info").textContent=`round ${S.round}, spread ${S.spread}`+(S.history.length?`, best score on its own ${S.history[S.history.length-1].toFixed(3)}`:"");
@@ -182,10 +228,14 @@ function draw(){
  document.querySelectorAll("[data-w]").forEach(e=>e.onchange=()=>call("/weights",{[e.dataset.w]:+e.value}));
  document.getElementById("pins").innerHTML=S.controls.map(k=>`<label><input type="checkbox" data-p="${k}" ${S.pinned.includes(k)?"checked":""}> ${k}</label><br>`).join("");
  document.querySelectorAll("[data-p]").forEach(e=>e.onchange=()=>call("/pin",{pinned:[...document.querySelectorAll("[data-p]:checked")].map(x=>x.dataset.p)}));
+ document.getElementById("leanbox").style.display=S.words.length?"block":"none";
+ document.getElementById("lean").innerHTML=`<option value="">no word</option>`+S.words.map(w=>`<option ${w===S.word?"selected":""}>${w}</option>`).join("");
+ document.getElementById("leaninfo").textContent=S.word?`leaning toward ${S.word} (${S.strength}): ${S.meaning.map(m=>m.says).join(", ")}`:"";
  document.getElementById("kept").textContent=S.kept.length?"Kept: "+S.kept.map(k=>`${k.name} (round ${k.round})`).join(", ")+" — in the kept folder as Vane presets":"";
 }
 document.getElementById("use").onclick=()=>{if(order.length<2){alert("Click at least two candidates, best first.");return;}
  const rest=[0,1,2,3].filter(i=>!order.includes(i)); call("/rank",{order:[...order,...rest]});};
+document.getElementById("setlean").onclick=()=>{document.getElementById("info").textContent="rendering…";call("/lean",{word:document.getElementById("lean").value,strength:+document.getElementById("strength").value});};
 document.getElementById("none").onclick=()=>call("/none",{});
 document.getElementById("back").onclick=()=>call("/back",{});
 document.getElementById("auto").onclick=()=>{document.getElementById("info").textContent="running…";call("/auto",{gens:+document.getElementById("gens").value});};
@@ -220,6 +270,7 @@ def serve(session, port):
                 elif self.path == "/keep": session.keep(body["i"])
                 elif self.path == "/weights": session.set_weights(body)
                 elif self.path == "/pin": session.set_pinned(body.get("pinned", []))
+                elif self.path == "/lean": session.set_lean(body.get("word"), body.get("strength", 1.0))
                 return self.send(json.dumps(session.state()))
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)          # this computer only
     print("open http://localhost:%d   (Ctrl-C to stop; choices go to %s)" % (port, os.path.join(session.out, "choices.jsonl")))
@@ -237,7 +288,7 @@ def main(argv):
     if "start" in kv: start.update(json.load(open(kv["start"])))
     free = [k for k in start if k not in match.LIFE]
     print("rendering the first round…")
-    serve(Session(mid, audio, out, start, free, int(kv.get("jobs", os.cpu_count() or 4))), int(kv.get("port", 8765)))
+    serve(Session(mid, audio, out, start, free, int(kv.get("jobs", os.cpu_count() or 4)), kv.get("words")), int(kv.get("port", 8765)))
 
 
 if __name__ == "__main__":
