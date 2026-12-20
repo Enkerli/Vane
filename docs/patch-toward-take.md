@@ -61,21 +61,55 @@ gets about twice as much louder from soft to full breath as the oscillator patch
 lifted by a curve of 0.71. That points at WindCore's breath response (`breathFloor`, `breathCurve`, the
 speaking threshold), not at the character controls.
 
+## What went wrong, and what changed (2026-12-20, later)
+
+Alex listened: the first fit sounded worse at the end than at the start. Looking at the spectrograms showed
+why. The take keeps ringing between notes (Dio Smoothie's release and Vane's room), WindCore stops when the
+breath stops, and the first measure compared whole frames, level matched, so most of what it measured was the
+gaps. The search spent itself on making WindCore sustain, which is the room's job, not the patch's.
+
+Three things changed:
+
+- **`listen.py`: what to listen for, named.** Shape of the spectrum in held notes with level removed;
+  brightness and tilt as they move with breath; how the spectrum moves over a note's attack; noise; level.
+  All are read only where the take holds and breathes a note.
+- **A guard and a check.** Every measure is reported start and end, and the report names any that ended
+  worse. With `guard=1` a weighted measure that ends worse than it started costs the search.
+- **`steer.py`: your ear ranks.** A page on your own computer shows four candidates a round against the
+  take, with spectrograms and each measure against the start. Your order is what the search learns from
+  (CMA-ES needs only a ranking). You can also weight the measures for the rounds it runs on its own, pin
+  controls, keep a candidate as a Vane preset, and go back. Every round is written to `choices.jsonl`, a
+  record of what your ear chose that a later model can learn from.
+
+Checked again with the new measure, 80 generations of 24:
+
+| | hidden patch: the take | hidden patch: phrase A, never heard | phrase D, never heard | Dio Smoothie take |
+|---|---|---|---|---|
+| Shape, start to fitted | 5.43 to 1.37 dB | 5.86 to 1.89 | 6.13 to 1.82 | 12.2 to 8.2 |
+
+On the Dio Smoothie take every measure ends at or better than the start (shape 0.67 of the start, noise 0.67,
+attack 0.75, level 0.34, brightness and tilt 0.99 and 0.98). Fitting by all the movement measures at once did
+worse on the unheard phrases, so by default only shape leads and the rest are shown, guarded and yours to
+weight. None of this replaces listening: the chooser is how the ear decides.
+
 ## Running it
 
 From the Vane folder, with numpy and mido installed and ffmpeg on the path:
 
 ```sh
 python3 WindCore/tools/match_check.py <take.mid> out=build/match/check
-python3 WindCore/tools/match.py <take.mid> <take audio> out=build/match/<name> gens=100
+python3 WindCore/tools/match.py <take.mid> <take audio> out=build/match/<name> gens=80 pop=24
+python3 WindCore/tools/steer.py <take.mid> <take audio>      # then open http://localhost:8765
 ```
 
-Options: `gens=` (generations), `pop=` (renders per generation, 16), `seed=`, `jobs=` (parallel renders),
+Options: `measure=listen|mel`, `w.shape= w.brightness= w.tilt= w.attack= w.noise= w.level=` (weights),
+`guard=1|0`, `gens=` (generations), `pop=` (renders per generation, 16), `seed=`, `jobs=` (parallel renders),
 `start=controls.json` (start from a patch), `hold=a.mid:a.wav,...` (takes to measure but not train on),
 `free=id,id` (only these controls), `chain=windcore` (WindCore alone, no filter or breath curve).
 
 Outputs in `out=`: `progress.json`, `steps/gen*.wav` (the patch as it was at generations 0, 1, 3, 6, 12, 25 and
-the last), `curve.svg`, `report.md`, `fitted.controls.json`, and `<name> fitted.vanepreset`.
+the last), `curve.svg`, `spectrograms.png` (with matplotlib), `report.md`, `fitted.controls.json`, and
+`<name> fitted.vanepreset`. steer.py writes its candidates, `kept/` and `choices.jsonl` in `build/steer/<name>`.
 
 The preset has not been loaded in Vane yet. It turns WindCore on, sets the Wind controls, the filter and slot
 4, and zeroes the other routes that move the filter (slide, expression, pressure, velocity, breath to
