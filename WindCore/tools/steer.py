@@ -19,7 +19,8 @@ Ways to steer, all on the page:
   - pin: hold a control where it is, so the search leaves it alone;
   - keep: save a candidate as a Vane preset and its controls (out/kept/);
   - back: return to the search as it was before your last round;
-  - lean toward a word: with words= (the folder teach.py keeps words in), a word you've taught (glassy, woody...)
+  - lean toward a word: with words= (the folder teach.py keeps words in, or the suite's Teach a word page's
+    words/patches folder), a word you've taught (glassy, woody...)
     is added to the score, as strongly as you set it, so the search looks for patches near the take that the word
     also scores high. Each candidate shows its score for the word.
 
@@ -150,7 +151,7 @@ class Session:
             if not f.endswith(".json") or f == "patches.json": continue
             try:
                 d = json.load(open(os.path.join(self.words_dir, f)))
-                if d.get("kind") == "descriptor" and d.get("domain") == "patch" and d.get("answers"): out.append(d["word"])
+                if d.get("kind") == "descriptor" and d.get("domain") in ("patch", "patches") and d.get("answers"): out.append(d["word"])
             except Exception:
                 pass
         return out
