@@ -151,7 +151,8 @@ public:
     }
 
     struct Request { double seconds = 0.0; juce::String soundName; juce::String stateXml;   // seconds 0 = the last phrase
-                     juce::String group, title, instance; };   // a group take when group isn't empty; instance: this plugin's id
+                     juce::String group, title, instance, label; };   // a group take when group isn't empty; instance: this plugin's id;
+                                                                      // label: who played it (the host's track name), else the build's name
     // Message thread. Calls done(json) on the message thread when the files are written, or with an error.
     void keep (const Request& req, std::function<void (juce::var)> done)
     {
@@ -172,9 +173,9 @@ public:
         auto take = collect (start, end, req.soundName, req.stateXml);
         if (keepcall::groupSlug (req.group).isNotEmpty())
         {
-            const auto group = req.group.trim(), title = req.title.trim(), instance = req.instance;
-            std::thread ([take, done, group, title, instance] {
-                auto json = writeGroup (*take, group, title, instance);
+            const auto group = req.group.trim(), title = req.title.trim(), instance = req.instance, label = req.label.trim();
+            std::thread ([take, done, group, title, instance, label] {
+                auto json = writeGroup (*take, group, title, instance, label);
                 juce::MessageManager::callAsync ([json, done] { done (json); });
             }).detach();
             return;
@@ -476,8 +477,10 @@ public:
 
     // (any thread) A group take kept by this Vane: the folder in Takes/Groups, its manifest and files, then the call.
     static inline juce::File groupsOverride;   // tests write somewhere else
-    static juce::var writeGroup (const Take& t, const juce::String& group, const juce::String& title, const juce::String& instance)
+    static juce::var writeGroup (const Take& t, const juce::String& group, const juce::String& title, const juce::String& instance,
+                                 const juce::String& label = {})
     {
+        const juce::String who = label.isNotEmpty() ? label : juce::String (VANE_DATA_FOLDER);
         const auto root = groupsOverride != juce::File() ? groupsOverride : grouptake::groupsFolder();
         root.createDirectory();
         const auto safe = juce::File::createLegalFileName (title.isNotEmpty() ? title : group).substring (0, 60);
@@ -488,7 +491,7 @@ public:
         const auto stateDir = "state/" + pieceId() + "/";
         const auto h = whatIsIn (t);
         const double seconds = (double) t.frames / t.sr;
-        writeMidi1 (dir.getChildFile (midName), t, t.bpm, juce::String (VANE_DATA_FOLDER) + ": " + t.sound);
+        writeMidi1 (dir.getChildFile (midName), t, t.bpm, who + ": " + t.sound);
         keepanswer::writeWav (dir.getChildFile (wavName), t.audio, t.frames, t.sr);
         const auto sounds = writeSounds (dir, t, stateDir + "take.vanepreset", stateDir + "sounds/");
 
@@ -517,7 +520,7 @@ public:
         auto* f = new juce::DynamicObject();
         f->setProperty ("midi", midName);
         o->setProperty ("files", juce::var (f));
-        o->setProperty ("lanes", juce::var (lanesFor (h, pieceId(), VANE_DATA_FOLDER, wavName, "main", 0.0, seconds)));
+        o->setProperty ("lanes", juce::var (lanesFor (h, pieceId(), who, wavName, "main", 0.0, seconds)));
         o->setProperty ("group", juce::var (g));
         o->setProperty ("state", stateBlock (t, stateDir + "take.vanepreset", sounds, stateDir + "sounds/"));
         juce::var json (o);

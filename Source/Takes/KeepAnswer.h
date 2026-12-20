@@ -108,7 +108,10 @@ inline std::vector<Heard> soundsIn (const juce::File& take)
         for (const auto& l : *lanes)
             if (l.getProperty ("kind", "") == "audio" && l.getProperty ("role", "") == "main" && l.getProperty ("file", "").toString().isNotEmpty())
             {
-                out.push_back ({ m.getProperty ("title", piece).toString(), take.getChildFile (l.getProperty ("file", "").toString()), (double) l.getProperty ("start", 0.0) });
+                // who played it: the lane's name ("Alto (sound)" → "Alto"), else the take's title, else its piece
+                auto who = l.getProperty ("name", "").toString().upToLastOccurrenceOf (" (sound)", false, false).trim();
+                if (who.isEmpty()) who = m.getProperty ("title", piece).toString();
+                out.push_back ({ who, take.getChildFile (l.getProperty ("file", "").toString()), (double) l.getProperty ("start", 0.0) });
                 found = true;
             }
     if (! found)

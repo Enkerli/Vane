@@ -302,6 +302,7 @@ void VaneProcessor::keepTake (double seconds)
     req.group = takeGroupName;
     req.title = {};
     req.instance = instanceId;
+    req.label = trackName;
     takes.keep (req, [this] (juce::var take) {
         // a group take closes once its members have had their time: then its library item is written
         if (take.hasProperty ("answerByNs")) takes.closeLater (juce::File (take.getProperty ("path", "").toString()), (juce::int64) take.getProperty ("answerByNs", 0));

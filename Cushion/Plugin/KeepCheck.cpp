@@ -223,7 +223,9 @@ int main()
         round (heard, {}, [&] { return heard.getChildFile ("lanes/cushion-2.json").existsAsFile(); },
                [&] (int64_t first) { writeMain (heard, first, true); });
         const auto j = juce::JSON::parse (heard.getChildFile ("lanes/cushion.json"));
-        check (j.getProperty ("member", {}).getProperty ("follows", "") == "Alto", "the same playing: both answer, and say they follow the Alto");
+        check (heard.getChildFile ("lanes/cushion-2.json").existsAsFile() && j.getProperty ("member", {}).getProperty ("follows", "") == "Alto",
+               "the same playing: both answer, and say they follow the Alto (follows: "
+               + j.getProperty ("member", {}).getProperty ("follows", "nothing").toString() + ")");
     }
 
     for (auto* p : ps) p->releaseResources();
