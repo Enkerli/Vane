@@ -6,8 +6,9 @@ import warnings; warnings.filterwarnings("ignore")
 
 What it does, in order:
   1. Reads the take's notes and breath (CC2, 14-bit when CC34 is there) and its recorded audio.
-  2. Renders those notes and that breath through WindCore with a patch (the 27 character controls, 0..1,
-     the same numbers as Vane's Wind parameters), and compares the two sounds frame by frame on a
+  2. Renders those notes and that breath through WindCore with a patch (the character controls, 0..1, the same
+     numbers as Vane's Wind parameters; Vane's filter after it, with breath opening it; and a breath curve
+     before it, as Flue would shape breath; chain=windcore leaves out the last two), and compares the two sounds frame by frame on a
      perceptual (mel) scale, after matching their levels. One number comes out: how far apart they are,
      in dB per band, averaged over the frames where something sounds.
   3. Changes the patch to bring that number down, generation by generation (CMA-ES, a search that learns
