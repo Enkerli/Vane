@@ -5,6 +5,7 @@
 #include "CushionReverb.h"
 #include "Presets.h"
 #include "TakeRing.h"
+#include "Follows.h"
 
 #include <cmath>
 #include <cstdio>
@@ -396,6 +397,48 @@ static void takeRing()
     CHECK (! r.cut (48000 * 20, 48000 * 21, c), "nothing yet heard: no cut");
 }
 
+// Keep: which sound a Cushion heard. A phrase of notes with gaps, stereo 16-bit; `seed` picks when the notes fall.
+static std::vector<int16_t> phrase (unsigned seed, double seconds, double gain = 0.5, double delaySeconds = 0, bool dull = false)
+{
+    const size_t frames = (size_t) (seconds * kFs);
+    std::vector<int16_t> out (frames * 2, 0);
+    unsigned x = seed * 2654435761u + 12345u;
+    auto rnd = [&x] { x = x * 1664525u + 1013904223u; return (double) (x >> 8) / (double) (1u << 24); };
+    double t = 0.1;
+    float lp = 0;
+    while (t < seconds - 0.3)
+    {
+        const double len = 0.08 + 0.4 * rnd(), freq = 200.0 + 600.0 * rnd(), rest = 0.05 + 0.35 * rnd();
+        const size_t a = (size_t) ((t + delaySeconds) * kFs), b = std::min (frames, a + (size_t) (len * kFs));
+        for (size_t i = a; i < b; ++i)
+        {
+            const double k = (double) (i - a) / kFs, env = std::min (1.0, k * 100.0) * std::min (1.0, (len - k) * 50.0);
+            float v = (float) (gain * env * std::sin (2.0 * M_PI * freq * k));
+            if (dull) { lp += 0.2f * (v - lp); v = lp; }   // a filter in between
+            out[i * 2] = out[i * 2 + 1] = (int16_t) std::lround (v * 32767.0f);
+        }
+        t += len + rest;
+    }
+    return out;
+}
+
+static void followsMeasure()
+{
+    const auto played = phrase (1, 8.0);
+    const auto heard = phrase (1, 8.0, 0.2, 0.0, true);          // the same playing, quieter, through a filter
+    const auto late = phrase (1, 8.0, 0.5, 0.04);                 // the same, 40 ms late (a few blocks, compensation)
+    const auto other = phrase (2, 8.0);                           // another part
+    const std::vector<int16_t> silence (played.size(), 0);
+    const double same = follows::similarity (played, heard, kFs), delayed = follows::similarity (played, late, kFs),
+                 unrelated = follows::similarity (played, other, kFs), none = follows::similarity (played, silence, kFs);
+    std::printf ("follows: same %.2f, 40 ms late %.2f, another part %.2f\n", same, delayed, unrelated);
+    CHECK (same >= follows::kThreshold, "the same playing, quieter and filtered, follows (%.2f)", same);
+    CHECK (delayed >= follows::kThreshold, "a copy 40 ms late follows (%.2f)", delayed);
+    CHECK (unrelated < follows::kThreshold, "another part doesn't (%.2f)", unrelated);
+    CHECK (none == 0.0, "silence says nothing (%.2f)", none);
+    CHECK (follows::similarity (played, phrase (1, 8.0, 0.5, 0.5), kFs) < same, "half a second late is beyond the lag allowed");
+}
+
 int main (int argc, char**)
 {
 #if defined(__SSE__) || defined(__x86_64__)
@@ -418,6 +461,7 @@ int main (int argc, char**)
     presetsSound();
     clockMarks();
     takeRing();
+    followsMeasure();
     std::printf (fails ? "cushion-tests: %d failures\n" : "cushion-tests: ok\n", fails);
     return fails != 0;
 }
