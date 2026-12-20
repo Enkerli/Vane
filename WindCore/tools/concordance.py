@@ -22,6 +22,9 @@ What it does, for WindCore playing one phrase:
   2. Who hears what. It moves one group of controls at a time (player, mouthpiece, horn, hands, Vane's filter
      and breath curve) by different amounts and reports how strongly each measure follows that group's move
      (Spearman correlation). A measure that hears nothing of the horn can't steer the horn.
+  3. Drift. Does the reference's own patch still sound nearest to the reference? With room=, it may not: a
+     measure can order candidates well and still have its lowest point somewhere else, which is where a
+     search ends up. That is how a fit can improve its number and get worse to the ear.
 
 Measures compared: match.py's first measure (whole frames, mel), each of listen.py's named measures, and the
 full sound profile (sound_profile.py, every number standardized). Writes report.md and concordance.json.
@@ -125,19 +128,22 @@ def main(argv):
         for ref in refs:
             ref_audio = REF(match.render(ev, ref))
             cands = [(r, move(rng, ref, free, r)) for r in RADII for _ in range(6)]
-            res = pool.map(all_measures, [(ev, ref_audio, c) for _, c in cands])
+            res = pool.map(all_measures, [(ev, ref_audio, c) for _, c in cands] + [(ev, ref_audio, ref)])
+            res, own = res[:-1], res[-1]
             keep = [(r, c, d) for (r, c), d in zip(cands, res) if d is not None]
             if len(keep) < 10: continue
             P = np.array([d["profile"] for _, _, d in keep]); P0 = sp.profile_vector(match.features(ref_audio), ev)
             s = P.std(0) + 1e-3
             for (_, _, d), v in zip(keep, P): d["profile"] = float(np.sqrt(np.mean(((v - P0) / s) ** 2)))
+            if own is not None: own["profile"] = float(np.sqrt(np.mean(((own["profile"] - P0) / s) ** 2)))
             dist = [float(np.mean([abs(c[k] - ref[k]) for k in free])) for _, c, _ in keep]
             names = names or [k for k in keep[0][2] if k != "silent"]
             row = {}
             for k in names:
                 m = [d[k] for _, _, d in keep]
                 near = [(a, b) for a, b in zip(dist, m) if a <= 0.11]; far = [(a, b) for a, b in zip(dist, m) if a >= 0.09]
-                row[k] = dict(all=concord(dist, m), near=concord(*zip(*near)), far=concord(*zip(*far)))
+                row[k] = dict(all=concord(dist, m), near=concord(*zip(*near)), far=concord(*zip(*far)),
+                              drift=float(np.mean([v < own[k] for v in m])) if own is not None else float("nan"))
             per_ref.append(row)
 
         # 2. who hears what: one group at a time
@@ -158,7 +164,7 @@ def main(argv):
                     for k in names: ms[k].append(d[k])
             hears[gname] = {k: spearman(sizes, ms[k]) for k in names}
 
-    summary = {k: {w: float(np.nanmean([r[k][w] for r in per_ref])) for w in ("all", "near", "far")} for k in names}
+    summary = {k: {w: float(np.nanmean([r[k][w] for r in per_ref])) for w in ("all", "near", "far", "drift")} for k in names}
     json.dump(dict(phrase=os.path.basename(phrase), refs=len(per_ref), concordance=summary, hears=hears),
               open(os.path.join(out, "concordance.json"), "w"), indent=1)
     order = sorted(names, key=lambda k: -summary[k]["all"])
@@ -168,9 +174,13 @@ def main(argv):
                 "of candidate pairs that the measure orders the same way as the controls do (50%% = a coin toss). "
                 "Near: moves of 0.11 or less per control; far: 0.09 or more. %.0f s.\n\n"
                 % (os.path.basename(phrase), len(per_ref), 6 * len(RADII), time.time() - t0))
-        f.write("| measure | all | near | far |\n|---|---|---|---|\n")
+        f.write("Drift: the share of candidates the measure hears as closer to the reference than the reference's own patch. "
+                "0% means the right patch is where the measure's lowest point is; anything above means a search will be pulled away "
+                "from it, however well the measure orders patches.\n\n")
+        f.write("| measure | all | near | far | drift |\n|---|---|---|---|---|\n")
         for k in order:
-            f.write("| %s | %.0f%% | %.0f%% | %.0f%% |\n" % (k, 100 * summary[k]["all"], 100 * summary[k]["near"], 100 * summary[k]["far"]))
+            f.write("| %s | %.0f%% | %.0f%% | %.0f%% | %.0f%% |\n" % (k, 100 * summary[k]["all"], 100 * summary[k]["near"],
+                                                             100 * summary[k]["far"], 100 * summary[k]["drift"]))
         f.write("\n## Who hears what\n\nHow strongly each measure follows a move of one group of controls (Spearman, "
                 "1 = always grows with the move, 0 = doesn't notice).\n\n| group | " + " | ".join(order) + " |\n|---|"
                 + "---|" * len(order) + "\n")
