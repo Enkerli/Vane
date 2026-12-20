@@ -5,6 +5,8 @@
 // call for the second second, as Vane's Keep does, and checks what Cushion adds to the take: its wet and dry sound,
 // the same stretch, the wet one running on by the room's tail, and lanes/cushion.json describing them. A second
 // Cushion answers the same call beside the first. A call for a time before Cushion's memory is left alone.
+// Then the groups and what Cushion heard (LIBRARY_SPEC §8.5): a group's call gets the sound of the Cushion in that
+// group only; a call with no group whose take has its own sound gets Cushion's sound only when Cushion heard it.
 #include "CushionProcessor.h"
 
 #include <chrono>
@@ -25,6 +27,10 @@ void check (bool ok, const juce::String& what)
 constexpr double kRate = 48000;
 constexpr int kBlock = 480;   // 10 ms
 
+float toneAt (int64_t sample) { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * (double) sample / kRate); }
+// a rhythm of notes: which blocks sound in the later checks
+bool restAt (int blk) { return (blk / 7) % 3 == 0 || (blk / 23) % 4 == 1; }
+
 // one block of a 220 Hz tone (silence when quiet) through both Cushions; returns the clock at the block's start
 int64_t play (std::vector<CushionProcessor*>& ps, int64_t& sample, bool quiet)
 {
@@ -35,7 +41,7 @@ int64_t play (std::vector<CushionProcessor*>& ps, int64_t& sample, bool quiet)
         juce::MidiBuffer m;
         for (int i = 0; i < kBlock; ++i)
         {
-            const float v = quiet ? 0.0f : 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * (double) (sample + i) / kRate);
+            const float v = quiet ? 0.0f : toneAt (sample + i);
             b.setSample (0, i, v); b.setSample (1, i, v);
         }
         p->processBlock (b, m);
@@ -111,15 +117,15 @@ int main()
     check (j.getProperty ("format", "") == "mtilt-take-lanes" && j.getProperty ("call", "") == id, "the add-on names its format and the call it answers");
     const auto* lanes = j.getProperty ("lanes", {}).getArray();
     check (lanes != nullptr && lanes->size() == 2
-           && (*lanes)[0].getProperty ("role", "") == "wet" && (*lanes)[0].getProperty ("file", "") == "cushion-wet.wav"
-           && (*lanes)[1].getProperty ("role", "") == "input" && (*lanes)[1].getProperty ("file", "") == "cushion-dry.wav",
-           "two audio lanes: the wet sound and the input");
+           && (*lanes)[0].getProperty ("role", "") == "wet" && (*lanes)[0].getProperty ("file", "") == take.getFileName() + " cushion-wet.wav"
+           && (*lanes)[1].getProperty ("role", "") == "input" && (*lanes)[1].getProperty ("file", "") == take.getFileName() + " cushion-dry.wav",
+           "two audio lanes: the wet sound and the input, named after the take");
     check (j.getProperty ("state", {}).getProperty ("preset", "").toString().isNotEmpty()
            && j.getProperty ("state", {}).getProperty ("settings", {}).hasProperty ("mix"), "with the preset and the settings");
     const double tail = j.getProperty ("tailSeconds", 0.0);
     check (tail > 0.2, "the wet sound runs on past the take by the room's tail (" + juce::String (tail, 2) + " s)");
 
-    auto wet = wav (take.getChildFile ("cushion-wet.wav")), dry = wav (take.getChildFile ("cushion-dry.wav"));
+    auto wet = wav (take.getChildFile (take.getFileName() + " cushion-wet.wav")), dry = wav (take.getChildFile (take.getFileName() + " cushion-dry.wav"));
     check (wet != nullptr && dry != nullptr && wet->lengthInSamples == dry->lengthInSamples, "both sounds are written, the same length");
     if (dry != nullptr)
     {
@@ -146,6 +152,81 @@ int main()
         check (w.getRMSLevel (0, stop + 2400, juce::jmin (4800, w.getNumSamples() - stop - 2400)) > 1.0e-4, "the wet sound still rings after the tone stops");
     }
     check (take.getChildFile ("take.json").loadFileAsString() == "{\"sound\":\"Dio Smoothie\",\"seconds\":1}", "take.json is left as it was");
+
+    // ── groups and what each Cushion heard ──
+    // Plays a rhythm of notes in real time from now, leaves a call for blocks 50 to 150 of it at block 210, and
+    // looks for answers until `until` holds (or 8 s). `before` runs just before the call is left (blk, first sample).
+    auto round = [&] (const juce::File& t, const vane::keepcall::Extra& extra, std::function<bool()> until,
+                      std::function<void (int64_t)> before = {})
+    {
+        int64_t f = 0, e = 0, first = 0;
+        auto at = std::chrono::steady_clock::now();
+        for (int blk = 0; blk < 800; ++blk)
+        {
+            if (blk == 50) first = sample;
+            const int64_t now = play (ps, sample, blk < 20 || blk >= 190 || restAt (blk));
+            if (blk == 50) f = now;
+            if (blk == 150) e = now;
+            if (blk == 210)
+            {
+                if (before) before (first);
+                juce::String w;
+                check (vane::keepcall::write (t, f, e, "check", w, extra).isNotEmpty(), "a call is written" + (w.isEmpty() ? juce::String() : " (" + w + ")"));
+            }
+            if (blk > 210 && blk % 10 == 0) { a.keepAnswerForChecks()->lookNow(); b.keepAnswerForChecks()->lookNow(); }
+            if (blk > 210 && until()) break;
+            at += std::chrono::milliseconds (10);
+            std::this_thread::sleep_until (at);
+        }
+        std::this_thread::sleep_for (std::chrono::milliseconds (500));
+    };
+    auto newTake = [&] (const juce::String& name, const juce::String& manifest)
+    {
+        auto t = root.getChildFile ("Takes/Groups/" + name);
+        t.createDirectory();
+        t.getChildFile ("take.json").replaceWithText (manifest);
+        return t;
+    };
+
+    {
+        a.setGroup ("Horns"); b.setGroup ("Strings");
+        const auto t = newTake ("2026-12-20 10-00-00 Horns", "{\"format\":\"mtilt-take\",\"formatVersion\":1,\"piece\":\"check\",\"when\":\"2026-12-20T15:00:00Z\",\"seconds\":1,\"lanes\":[]}");
+        vane::keepcall::Extra x; x.group = "horns "; x.invite = "members";
+        round (t, x, [&] { return t.getChildFile ("lanes/cushion.json").existsAsFile(); });
+        const auto j = juce::JSON::parse (t.getChildFile ("lanes/cushion.json"));
+        check (j.getProperty ("member", {}).getProperty ("group", "") == "Horns", "a group's call: the Cushion in group Horns answers, and says so");
+        check (! t.getChildFile ("lanes/cushion-2.json").existsAsFile(), "the Cushion in another group doesn't");
+        check (j.getProperty ("member", {}).getProperty ("label", "").toString().startsWith ("Cushion"), "it is labelled Cushion when the host gives no track name");
+    }
+    {
+        a.setGroup ({}); b.setGroup ({});
+        // a take whose own sound is another part (a rhythm of its own): neither Cushion heard it
+        const auto lanes = juce::String ("{\"format\":\"mtilt-take\",\"formatVersion\":1,\"piece\":\"check\",\"when\":\"2026-12-20T15:00:00Z\",\"seconds\":1,"
+                                         "\"lanes\":[{\"id\":\"main\",\"kind\":\"audio\",\"role\":\"main\",\"name\":\"Alto\",\"file\":\"main.wav\"}]}");
+        auto writeMain = [] (const juce::File& t, int64_t first, bool same)
+        {
+            std::vector<int16_t> v ((size_t) 100 * kBlock * 2, 0);
+            for (int i = 0; i < 100 * kBlock; ++i)
+            {
+                const int blk = 50 + i / kBlock;
+                const bool quiet = same ? restAt (blk) : (blk / 5) % 2 == 0;   // the same rhythm, or another
+                const auto x = (int16_t) (quiet ? 0 : std::lround (toneAt (first + i) * 32767.0f));
+                v[(size_t) i * 2] = v[(size_t) i * 2 + 1] = x;
+            }
+            vane::keepanswer::writeWav (t.getChildFile ("main.wav"), v, 100 * kBlock, kRate);
+        };
+        const auto other = newTake ("2026-12-20 10-01-00 Other", lanes);
+        round (other, {}, [&] { return false; }, [&] (int64_t first) { writeMain (other, first, false); });
+        check (! other.getChildFile ("lanes").getChildFile ("cushion.json").existsAsFile(), "a call with no group whose sound Cushion didn't hear: no answer");
+
+        const auto heard = newTake ("2026-12-20 10-02-00 Heard", lanes);
+        round (heard, {}, [&] { return heard.getChildFile ("lanes/cushion-2.json").existsAsFile(); },
+               [&] (int64_t first) { writeMain (heard, first, true); });
+        const auto j = juce::JSON::parse (heard.getChildFile ("lanes/cushion.json"));
+        check (heard.getChildFile ("lanes/cushion-2.json").existsAsFile() && j.getProperty ("member", {}).getProperty ("follows", "") == "Alto",
+               "the same playing: both answer, and say they follow the Alto (follows: "
+               + j.getProperty ("member", {}).getProperty ("follows", "nothing").toString() + ")");
+    }
 
     for (auto* p : ps) p->releaseResources();
     root.deleteRecursively();

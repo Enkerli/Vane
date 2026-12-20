@@ -696,6 +696,18 @@ CushionEditor::CushionEditor (CushionProcessor& p)
     };
     fillPresetMenu();
     addAndMakeVisible (presetBox);
+
+    // GROUP: a name shared with the pieces this Cushion plays with (Horns, RND...). Cushion adds its sound only to
+    // that group's takes, and to takes with no group whose sound it heard. Empty: every take whose sound it heard.
+    groupBox.setTextToShowWhenEmpty ("Group: none", juce::Colours::grey);
+    groupBox.setText (proc.group(), juce::dontSendNotification);
+    groupBox.setInputRestrictions (40);
+    groupBox.setJustification (juce::Justification::centredLeft);
+    groupBox.getProperties().set ("hint", juce::String ("Group: a name you give the pieces that play together, "
+        "such as Horns. A Keep in that group gets this Cushion's sound; so does a Keep with no group, when Cushion "
+        "heard that take. Empty: no group."));
+    groupBox.onTextChange = [this] { proc.setGroup (groupBox.getText()); };
+    addAndMakeVisible (groupBox);
     {
         juce::PropertiesFile settings (settingsFile());
         theme = themeFrom (settings.getValue ("look", "system"));
@@ -1027,7 +1039,12 @@ void CushionEditor::resized()
     lookButton.setBounds (juce::Rectangle<int> (getWidth() - px (24) - px (112), px (15), px (112), px (26)));
     engineBox.setBounds (juce::Rectangle<int> (lookButton.getX() - px (12) - px (230), px (15), px (230), px (26)));
     presetBox.setBounds (juce::Rectangle<int> (engineBox.getX() - px (12) - px (230), px (15), px (230), px (26)));
-    hint.setBounds (area.removeFromBottom (px (44)).reduced (px (28), px (10)));
+    {
+        auto row = area.removeFromBottom (px (44)).reduced (px (28), px (10));
+        groupBox.setBounds (row.removeFromRight (px (170)));
+        row.removeFromRight (px (12));
+        hint.setBounds (row);
+    }
     area.reduce (px (24), 0);
     area.removeFromBottom (px (6));
 

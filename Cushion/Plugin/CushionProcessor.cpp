@@ -115,7 +115,17 @@ cushion::KeepAnswer::Sound CushionProcessor::soundForTakes()
             o->setProperty (r->getParameterID(), std::round (r->convertFrom0to1 (r->getValue()) * 1000.0f) / 1000.0f);
     s.settings = juce::var (o);
     s.tailSeconds = getTailLengthSeconds();
+    s.group = group();
+    s.trackName = trackName;
+    s.trackColour = trackColour;
     return s;
+}
+
+void CushionProcessor::updateTrackProperties (const TrackProperties& p)
+{
+    trackName = p.name.value_or (juce::String()).trim();
+    trackColour = p.colourARGB.has_value() ? "#" + juce::String::toHexString ((int) (*p.colourARGB & 0xffffffu)).paddedLeft ('0', 6)
+                                           : juce::String();
 }
 
 // ── The factory presets ──────────────────────────────────────────────────────
