@@ -1,6 +1,8 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_events/juce_events.h>
 #include "Takes/TakeKeeper.h"
+#include <chrono>
+#include <thread>
 
 // Keep the last phrase: the MIDI, the audio and the settings land in a take folder.
 class TakeKeeperTests : public juce::UnitTest
@@ -52,7 +54,7 @@ public:
         expect (own (".json").existsAsFile(), "<take>.json written");
         expectEquals (own (".vanepreset").loadFileAsString(), juce::String ("<Vane/>"));
         expect (take.findChildFiles (juce::File::findFiles, false, "take.*").isEmpty(), "no file is called take.*");
-        expectEquals (vane::TakeKeeper::takeFile (take, ".mid", "take.mid"), own (".mid"));
+        expect (vane::TakeKeeper::takeFile (take, ".mid", "take.mid") == own (".mid"), "takeFile finds <take>.mid");
         { juce::MidiFile mf; juce::FileInputStream in (own (".mid")); expect (mf.readFrom (in), "<take>.mid reads back");
           int ons = 0; for (auto* e : *mf.getTrack (0)) if (e->message.isNoteOn()) ++ons; expectEquals (ons, 2); }
 
@@ -186,6 +188,85 @@ public:
             expect (! got.hasProperty ("error"), "the take itself was written");
             expect (got.getProperty ("libraryError", "").toString().isNotEmpty(), "and the answer says why the library wasn't");
             vane::suitelib::setLibraryDir (lib);
+        }
+
+        beginTest ("a group take: Keep in a group writes it in Takes/Groups and invites the members");
+        {
+            const auto groups = dir.getChildFile ("Groups");
+            vane::TakeKeeper::groupsOverride = groups;
+            // Two instances in real time (the shared clock has to move with the samples): the caller and a member,
+            // both playing from 1 s to 3 s; a third in another group.
+            vane::TakeKeeper caller, member, stranger;
+            for (auto* t : { &caller, &member, &stranger }) { t->prepare (sr); t->noteSound ("Alto", "<Vane alto=\"1\"/>", false); }
+            auto next = std::chrono::steady_clock::now();
+            for (int b = 0; b < (int) (4.5 * sr) / block; ++b)
+            {
+                const double t = b * block / sr;
+                juce::MidiBuffer m;
+                if (b == (int) (1.0 * sr) / block) m.addEvent (juce::MidiMessage::noteOn (1, 67, (juce::uint8) 90), 0);
+                if (b == (int) (2.0 * sr) / block) m.addEvent (juce::MidiMessage::controllerEvent (1, 2, 80), 0);
+                if (b == (int) (3.0 * sr) / block) m.addEvent (juce::MidiMessage::noteOff (1, 67), 0);
+                for (int i = 0; i < block; ++i) { const float v = (t >= 1.0 && t < 3.0) ? 0.3f * (float) std::sin (0.05 * (b * block + i)) : 0.0f; buf.setSample (0, i, v); buf.setSample (1, i, v); }
+                for (auto* k2 : { &caller, &member, &stranger }) { k2->addMidi (m); k2->addAudio (buf.getReadPointer (0), buf.getReadPointer (1), block); }
+                next += std::chrono::milliseconds (10);
+                std::this_thread::sleep_until (next);
+            }
+            vane::TakeKeeper::Request req { 0.0, "Alto", "<Vane alto=\"1\"/>" };
+            req.group = "Horns"; req.title = "Bridge"; req.instance = "caller-1";
+            done = false; caller.keep (req, [&] (juce::var j) { got = j; done = true; });
+            for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            expect (! got.hasProperty ("error"), got.getProperty ("error", "").toString());
+            const juce::File g (got.getProperty ("path", "").toString());
+            expect (g.getParentDirectory() == groups, "in Takes/Groups: " + g.getFullPathName());
+            expect (g.getFileName().endsWith (" Bridge"), "named after its title: " + g.getFileName());
+            const auto manifest = juce::JSON::parse (g.getChildFile (g.getFileName() + ".json"));
+            expectEquals (manifest.getProperty ("format", "").toString(), juce::String ("mtilt-take"));
+            expectEquals (manifest.getProperty ("group", {}).getProperty ("id", "").toString(), juce::String ("horns"));
+            expectEquals (manifest.getProperty ("group", {}).getProperty ("call", "").toString(), got.getProperty ("keepCall", "").toString());
+            expectEquals (manifest.getProperty ("files", {}).getProperty ("midi", "").toString(), g.getFileName() + ".mid");
+            expect (g.getChildFile (g.getFileName() + ".wav").getSize() > 44, "its own sound");
+            expect (g.getChildFile ("state/" + juce::String (VANE_DATA_FOLDER).toLowerCase().removeCharacters (" ") + "/take.vanepreset").existsAsFile(), "its Sound under state/");
+            juce::StringArray kinds;
+            if (const auto* lanes = manifest.getProperty ("lanes", {}).getArray()) for (const auto& l : *lanes) kinds.add (l.getProperty ("kind", "").toString());
+            expect (kinds.contains ("notes") && kinds.contains ("breath") && kinds.contains ("audio") && ! kinds.contains ("pressure"),
+                    "only the lanes that hold something: " + kinds.joinIntoString (","));
+
+            vane::keepcall::Call call;
+            for (const auto& c : vane::keepcall::recent()) if (c.id == got.getProperty ("keepCall", "").toString()) call = c;
+            expect (call.groupId == "horns" && call.invite == "members" && call.answerBy > call.end && call.from == "caller-1" && call.title == "Bridge",
+                    "the call names the group, invites members, says when it closes and who wrote it");
+
+            vane::TakeKeeper::Member me; me.group = "horns"; me.label = "Tenor"; me.instance = "member-1"; me.soundName = "Tenor sound";
+            juce::var part; bool answered = false;
+            expect (member.answer (call, me, [&] (juce::var j) { part = j; answered = true; }), "a member of the group answers");
+            for (int i = 0; i < 200 && ! answered; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            expect (! part.hasProperty ("error") && ! part.hasProperty ("skipped"), part.getProperty ("error", part.getProperty ("skipped", "")).toString());
+            const auto stem = juce::String (VANE_DATA_FOLDER).toLowerCase().removeCharacters (" ");
+            const auto addOn = juce::JSON::parse (g.getChildFile ("lanes/" + stem + ".json"));
+            expectEquals (addOn.getProperty ("member", {}).getProperty ("label", "").toString(), juce::String ("Tenor"));
+            expectEquals (addOn.getProperty ("member", {}).getProperty ("group", "").toString(), juce::String ("horns"));
+            const auto mid = addOn.getProperty ("files", {}).getProperty ("midi", "").toString();
+            expect (mid == g.getFileName() + " " + stem + ".mid" && g.getChildFile (mid).getSize() > 20, "its MIDI, named after the take: " + mid);
+            { juce::MidiFile mf; juce::FileInputStream in (g.getChildFile (mid)); expect (mf.readFrom (in) && mf.getNumTracks() == 2, "type 1, the MIDI in track 1");
+              int ons = 0; if (mf.getNumTracks() == 2) for (auto* e : *mf.getTrack (1)) if (e->message.isNoteOn()) ++ons; expectEquals (ons, 1); }
+            juce::String stemRole;
+            if (const auto* lanes = addOn.getProperty ("lanes", {}).getArray())
+                for (const auto& l : *lanes) if (l.getProperty ("kind", "") == "audio") stemRole = l.getProperty ("role", "").toString();
+            expectEquals (stemRole, juce::String ("stem"));
+
+            vane::TakeKeeper::Member other = me; other.group = "Strings"; other.instance = "stranger-1";
+            expect (! stranger.answer (call, other, [] (juce::var) {}), "another group's member doesn't");
+            vane::TakeKeeper::Member self = me; self.instance = "caller-1";
+            expect (! caller.answer (call, self, [] (juce::var) {}), "the caller doesn't answer its own call");
+
+            caller.closeLater (g, (juce::int64) got.getProperty ("answerByNs", 0));
+            caller.closeDue (true);
+            juce::var item;
+            for (const auto& f : lib.getChildFile ("items").findChildFiles (juce::File::findFiles, false, "group-take-*.json")) item = juce::JSON::parse (f);
+            expectEquals (item.getProperty ("format", "").toString(), juce::String ("mtilt-take"));
+            expectEquals (item.getProperty ("facets", {}).getProperty ("group", "").toString(), juce::String ("Horns"));
+            expectEquals (item.getProperty ("facets", {}).getProperty ("members", "").toString(), stem + "," + stem);
+            vane::TakeKeeper::groupsOverride = juce::File();
         }
 
         dir.deleteRecursively(); vane::TakeKeeper::folderOverride = juce::File();
