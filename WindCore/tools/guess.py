@@ -177,7 +177,7 @@ def checked_guess(g, events, audio, lessons=None, k=24, jobs=4):
     """The network's guess, its unshrunk version and the k lessons whose sound was nearest, each rendered with
     the take's own notes and breath and measured against the take; the best by guarded() wins (shape leads,
     and no other measure may end clearly worse than the default's).
-    About k + 3 renders, against the hundreds a search from the default spends. Returns (patch, how many checked)."""
+    About k + 4 renders, against the hundreds a search from the default spends. Returns (patch, how many checked)."""
     v = profiles(events, audio)
     cands = [as_patch(g, g.predict(v)[0]), as_patch(g, g.predict(v, raw=True)[0])]
     if lessons is not None:
@@ -274,7 +274,7 @@ def cmd_train(kv):
         f.write("%d lessons (random patches on bench phrases, moved and reshaped), %d controls, %d numbers per sound. "
                 "Checked on %d patches it never saw, playing %s, a phrase it never saw. Shape: listen.py's spectrum shape in "
                 "held notes (dB, lower is closer).\n\n" % (len(X), len(free), X.shape[1] // 2, curve[-1]["n"], HELD_OUT_PHRASE))
-        f.write("| lessons | default | middle of every range | network guess (1 render) | checked shortlist (27 renders) | "
+        f.write("| lessons | default | middle of every range | network guess (1 render) | checked shortlist (28 renders) | "
                 "shortlist closer than default |\n|---|---|---|---|---|---|\n")
         for r in curve:
             f.write("| %d | %.2f | %.2f | %.2f | %.2f | %.0f%% |\n" % (r["lessons"], r["default_shape"], r["middle_shape"],
