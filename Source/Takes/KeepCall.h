@@ -16,6 +16,14 @@
 // so a call reaches only the pieces inside the same sandbox.
 //
 // Calls are kept a day: whoever writes one clears the older ones. Not for the audio thread.
+//
+// Group takes (LIBRARY_SPEC §8.5, 2026-12-20): a call may also carry, all optional, so older readers answer it as before:
+//   "group":    { "id": "horns", "name": "Horns" }   the group that kept it (absent: no group)
+//   "invite":   "effects" (the default: pieces with a memory of sound, Cushion) or "members" (instruments answer too)
+//   "answerBy": <ns>      on the shared clock: after it the take is closed and nobody adds to it
+//   "title":    the name given at Keep        "host": { "bpm", "meter", "beat" } the host's clock at `start`
+//   "from":     the instance that wrote it, so it doesn't answer its own call
+// A piece answers a group's call only when the groups match: the same group (by its slug), or either has none.
 #include "SuiteLibrary.h"
 #include "ClockMarks.h"
 
@@ -36,11 +44,55 @@ struct Call
     juce::File take;
     int64_t start = 0, end = 0;   // ns on the shared clock
     juce::Time when;
+    // group takes (all optional)
+    juce::String groupId, groupName;   // empty: no group
+    juce::String invite { "effects" }; // "effects" or "members"
+    int64_t answerBy = 0;              // ns on the shared clock; 0: none given
+    juce::String title;
+    double hostBpm = 0, hostBeat = 0;  // 0: none
+    juce::String hostMeter;
+    juce::String from;                 // the instance that wrote the call
+};
+
+/** A group's id from its name: lower case, letters and digits, words joined by "-" ("Horns", "horns " → "horns"). */
+inline juce::String groupSlug (const juce::String& name)
+{
+    juce::String out;
+    bool gap = false;
+    for (auto c : name.trim().toLowerCase())
+    {
+        if (juce::CharacterFunctions::isLetterOrDigit (c)) { if (gap && out.isNotEmpty()) out << "-"; out << juce::String::charToString (c); gap = false; }
+        else gap = true;
+    }
+    return out;
+}
+
+/** Whether a piece in group `mine` (a name, or empty) answers a call from group `theirs` (an id, or empty). */
+inline bool groupsMatch (const juce::String& mine, const juce::String& theirs)
+{
+    const auto a = groupSlug (mine), b = groupSlug (theirs);
+    return a.isEmpty() || b.isEmpty() || a == b;
+}
+
+/** Whether a call invites this kind of piece: effects are always invited; instruments only by "members". */
+inline bool invites (const Call& c, bool effect) { return effect || c.invite == "members"; }
+
+/** What a call says besides the stretch (group takes); all optional. */
+struct Extra
+{
+    juce::String group;        // the group's name (its id is its slug); empty: no group
+    juce::String invite;       // empty: leave it out (effects)
+    int64_t answerBy = 0;      // 0: leave it out
+    juce::String title;
+    double bpm = 0, beat = 0;  // the host's clock at the start, when followed
+    juce::String meter;
+    juce::String from;         // this instance's id
 };
 
 /** Leaves a call for the take in `takeFolder` (start, end: the shared clock). Returns the call's id, or an empty
  *  string with `error` set. */
-inline juce::String write (const juce::File& takeFolder, int64_t start, int64_t end, const juce::String& piece, juce::String& error)
+inline juce::String write (const juce::File& takeFolder, int64_t start, int64_t end, const juce::String& piece, juce::String& error,
+                           const Extra& extra = {})
 {
     const auto dir = callsDir();
     if (dir == juce::File()) { error = "no home folder to keep the library in"; return {}; }
@@ -61,6 +113,25 @@ inline juce::String write (const juce::File& takeFolder, int64_t start, int64_t 
     o->setProperty ("clock", "steady");
     o->setProperty ("start", (juce::int64) start);
     o->setProperty ("end", (juce::int64) end);
+    if (groupSlug (extra.group).isNotEmpty())
+    {
+        auto* g = new juce::DynamicObject();
+        g->setProperty ("id", groupSlug (extra.group));
+        g->setProperty ("name", extra.group.trim());
+        o->setProperty ("group", juce::var (g));
+    }
+    if (extra.invite.isNotEmpty()) o->setProperty ("invite", extra.invite);
+    if (extra.answerBy > 0) o->setProperty ("answerBy", (juce::int64) extra.answerBy);
+    if (extra.title.isNotEmpty()) o->setProperty ("title", extra.title);
+    if (extra.from.isNotEmpty()) o->setProperty ("from", extra.from);
+    if (extra.bpm > 0)
+    {
+        auto* h = new juce::DynamicObject();
+        h->setProperty ("bpm", extra.bpm);
+        if (extra.meter.isNotEmpty()) h->setProperty ("meter", extra.meter);
+        if (extra.beat > 0) h->setProperty ("beat", extra.beat);
+        o->setProperty ("host", juce::var (h));
+    }
     const auto name = "keep-" + now.formatted ("%Y-%m-%d-%H-%M-%S") + "-" + id.removeCharacters ("-").substring (0, 8) + ".json";
     // written beside, then renamed: a reader never sees half a call
     const auto tmp = dir.getChildFile ("." + name + ".tmp"), f = dir.getChildFile (name);
@@ -85,6 +156,18 @@ inline bool read (const juce::File& f, Call& c)
     c.start = (juce::int64) j.getProperty ("start", 0);
     c.end = (juce::int64) j.getProperty ("end", 0);
     c.when = juce::Time::fromISO8601 (j.getProperty ("when", "").toString());
+    const auto g = j.getProperty ("group", {});
+    c.groupId = groupSlug (g.getProperty ("id", "").toString());
+    c.groupName = g.getProperty ("name", "").toString();
+    if (c.groupId.isEmpty()) c.groupId = groupSlug (c.groupName);
+    if (j.getProperty ("invite", "").toString() == "members") c.invite = "members";
+    c.answerBy = (juce::int64) j.getProperty ("answerBy", 0);
+    c.title = j.getProperty ("title", "").toString();
+    const auto h = j.getProperty ("host", {});
+    c.hostBpm = (double) h.getProperty ("bpm", 0.0);
+    c.hostBeat = (double) h.getProperty ("beat", 0.0);
+    c.hostMeter = h.getProperty ("meter", "").toString();
+    c.from = j.getProperty ("from", "").toString();
     return c.id.isNotEmpty() && c.end > c.start;
 }
 
