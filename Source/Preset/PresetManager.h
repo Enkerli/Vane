@@ -30,6 +30,29 @@ public:
     // Delete a preset file.  currentPresetName is cleared if it matched.
     void deletePreset(const juce::String& name);
 
+    // ── The latest preset ─────────────────────────────────────────────────────
+    // The app reopens on what it last played (JUCE's standalone keeps its own state).
+    // A new plug-in instance has no such memory, so every load or save of a preset,
+    // in the app or in any plug-in instance, notes its name in LastPreset.txt beside
+    // the Presets folder, and a new instance starts on it (VaneProcessor's constructor).
+    // A host's saved session still wins: its setStateInformation comes after and
+    // replaces the whole state. Restoring a session or a clipboard import notes nothing.
+    //
+    // getLatestPresetName(): the noted preset if its file is still there; otherwise
+    //   the most recently saved preset of the user's own (factory files left out, as
+    //   their dates are only when they were installed); otherwise empty (defaults).
+    // loadLatestPreset(): loads it. Returns false when there is none.
+    juce::String getLatestPresetName() const;
+    bool loadLatestPreset();
+    juce::File getLatestPresetNote() const;
+
+    // The choice itself, apart from the disk, for the tests: the noted name if it is
+    // among the files, else the newest file not named in factoryNames, else empty.
+    struct PresetFile { juce::String name; juce::Time saved; };
+    static juce::String chooseLatest (const juce::String& noted,
+                                      const juce::Array<PresetFile>& files,
+                                      const juce::StringArray& factoryNames);
+
     // Alphabetically sorted list of all preset names (without extension).
     juce::StringArray getPresetNames() const;
 
@@ -73,6 +96,9 @@ public:
     std::function<void (const juce::XmlElement&)> applyState;
 
 private:
+    void noteLatest (const juce::String& name) const;
+    static juce::StringArray factoryPresetNames();
+
     juce::AudioProcessorValueTreeState& apvts;
     juce::String currentPresetName;
     struct Facts { juce::Time when; juce::var facts; };

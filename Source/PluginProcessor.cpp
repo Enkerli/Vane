@@ -217,6 +217,24 @@ VaneProcessor::VaneProcessor()
     restoreGlideCurve();      // glide LUT → identity until a curve is drawn
     restoreChordSeqs();       // rotating-chord interval sequences (default until edited)
 
+    // A new plug-in instance starts on the latest preset, as the app does (see
+    // PresetManager::getLatestPresetName). The app is left to JUCE's standalone holder,
+    // which brings back the state it last played. A host reopening a session calls
+    // setStateInformation after this and replaces the whole state, so a saved project
+    // keeps its own preset. Only in the plug-in build (JUCE_SHARED_CODE): the console
+    // tools (renders, self-test) build the processor themselves and keep the defaults.
+    // Not by wrapper type alone: a CLAP instance, made by clap-juce-extensions, has none.
+   #if defined(JUCE_SHARED_CODE) && JUCE_SHARED_CODE
+    constexpr bool pluginBuild = true;
+   #else
+    constexpr bool pluginBuild = false;
+   #endif
+    if (pluginBuild && wrapperType != wrapperType_Standalone)
+    {
+        presetManager.loadLatestPreset();
+        stateNotifier.restored();   // the starting point, not an edit to report
+    }
+
 #if JUCE_DEBUG
     // Run unit tests on every Debug build so regressions surface immediately while
     // debugging in a host.  NOTE: in the assembled plugin/standalone these test TUs
