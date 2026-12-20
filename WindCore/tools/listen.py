@@ -17,6 +17,12 @@ Each measure is a distance between the take and a render (0 = the same):
 
 match.py scores a patch as the weighted sum of each measure divided by its value for the starting patch,
 so 1.0 means "as far as where it started" for every measure, and a musicker's weights say which ones count.
+
+By default only shape counts. On a hidden patch (match_check.py, 2026-12-20), fitting by shape alone brought
+two phrases the search never heard 64 to 70% closer, and most of the movement measures followed; fitting by all
+of them at once matched the one phrase better and the unheard ones worse, since a ten-second take holds too few
+frames per breath level to pin a movement down. So the movement measures are shown, guarded and weighted by
+choice (in steer.py, by the musicker), rather than leading on their own.
 """
 import numpy as np
 
