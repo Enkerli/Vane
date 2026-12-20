@@ -18,6 +18,9 @@
 //   v.rise= v.dip= v.open= v.close= v.size= v.smooth= v.emphasis=   tracker settings (see VoiceTracker.h)
 // --voice-log f.txt writes what was tracked: "f <t> <level dB> <open> <state> <voiced> <pitch Hz> <F1> <F2> <vowel> <fit>" every
 // 5 ms and "o <t> <bright> <level>" at each onset.
+// --vane <cutoff Hz>,<resonance 0..1>,<breath to cutoff -1..1>: the sound then goes through Vane's filter as Vane
+//   plays WindCore (Source/Synth/SVFilter.h, low-pass): cutoff = cutoff x 2^(5 x amount x breath x |breath|), the
+//   Breath to Cutoff route (mod slot 4, exponential curve). Used by tools/match.py to fit a whole patch.
 // cal.txt lines: <note> <cents c0> <c1> <gain dB> [<c2>]   with cents = c0 + c1*e + c2*e*e, e = sqrt(embouchure opening)
 #include "../WindCharacter.h"
 #include "../VoiceTracker.h"
@@ -113,6 +116,7 @@ int main (int argc, char** argv)
     if (argc < 3) { std::cerr << "usage: windcore-render events.txt out.wav [--rate N] [--cal f] [--probe f] [name=value ...]\n"; return 2; }
     const auto tab = table();
     Engine e; int rate = 48000; std::string cal, probe, curves, voicePath, voiceLog; static Character ch; bool useCh = false;
+    bool vaneOn = false; float vaneCut = 20000.0f, vaneRes = 0.0f, vaneBreath = 0.0f;
     std::vector<std::pair<float Params::*, float>> named;
     std::map<std::string, float> vo { { "vowel", 0 }, { "formants", 0 }, { "tongue", 0 }, { "chiff", 0 }, { "breath", 0 }, { "gain", 1 },
                                       { "rise", 0 }, { "open", 0 }, { "close", 0 }, { "size", 0 }, { "smooth", 0 }, { "emphasis", -1 }, { "dip", 0 }, { "upper", 0 }, { "notes", 0 }, { "transpose", 0 }, { "bend", -1 }, { "legato", 0 }, { "legatoms", 0 }, { "minper", 0 }, { "slew", 0 } };
@@ -125,6 +129,7 @@ int main (int argc, char** argv)
         else if (a == "--curves" && i + 1 < argc) curves = argv[++i];
         else if (a == "--voice" && i + 1 < argc) voicePath = argv[++i];
         else if (a == "--voice-log" && i + 1 < argc) voiceLog = argv[++i];
+        else if (a == "--vane" && i + 1 < argc) { vaneOn = std::sscanf (argv[++i], "%f,%f,%f", &vaneCut, &vaneRes, &vaneBreath) == 3; }
         else if (a.rfind ("v.", 0) == 0 && a.find ('=') != std::string::npos)
         {
             const auto eq = a.find ('='); auto it = vo.find (a.substr (2, eq - 2));
@@ -322,6 +327,27 @@ int main (int argc, char** argv)
         }
         out[n] = e.tickHost();
         if (! probe.empty()) { pr.push_back (e.lastPressure); pr.push_back (e.lastFlow); pr.push_back (e.lastOpen); }
+    }
+    if (vaneOn)
+    {
+        // Vane's state-variable filter (Cytomic TPT), resonance set once, cutoff every sample from breath
+        const float q = 0.5f + std::clamp (vaneRes, 0.0f, 1.0f) * 7.5f, k = 1.0f / q, pi = 3.14159265358979f;
+        float s1 = 0, s2 = 0; size_t j = 0;
+        for (size_t n = 0; n < N; ++n)
+        {
+            const double t = (double) n / rate; float b = 0;
+            if (! br.empty())
+            {
+                while (j + 1 < br.size() && br[j + 1].first <= t) ++j;
+                if (t <= br.front().first) b = (float) br.front().second;
+                else if (j + 1 >= br.size()) b = (float) br.back().second;
+                else b = (float) (br[j].second + (br[j + 1].second - br[j].second) * (t - br[j].first) / (br[j + 1].first - br[j].first));
+            }
+            const float c = std::clamp (vaneCut * std::pow (2.0f, 5.0f * vaneBreath * b * std::abs (b)), 20.0f, 0.499f * (float) rate);
+            const float g = std::tan (pi * c / (float) rate), a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+            const float x = out[n], v3 = x - s2, v1 = a1 * s1 + a2 * v3, v2 = s2 + a2 * s1 + a3 * v3;
+            s1 = 2.0f * v1 - s1; s2 = 2.0f * v2 - s2; out[n] = v2;
+        }
     }
     for (float v : out) if (! std::isfinite (v)) { std::cerr << "non-finite output\n"; return 1; }
     if (vlog != nullptr) std::fclose (vlog);
