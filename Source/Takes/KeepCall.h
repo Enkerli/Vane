@@ -10,7 +10,7 @@
 // start and end are on the shared clock (ClockMarks.h): the same moments for every piece on this computer.
 // Any piece that keeps a rolling memory (Cushion) looks for calls about ten times a second, cuts the same
 // stretch out of its own memory and adds its lanes to the take folder as an add-on, lanes/<piece>.json, with its
-// files beside take.json. It never touches take.json, so pieces answering at once can't overwrite each other.
+// files beside the take's manifest. It never touches the manifest, so pieces answering at once can't overwrite each other.
 // No piece talks to another directly: the folder is the meeting point, which works whether the pieces run in one
 // host process or several. On iPadOS each app and plugin has its own folder until the suite has an App Group,
 // so a call reaches only the pieces inside the same sandbox.
@@ -68,7 +68,7 @@ inline juce::String write (const juce::File& takeFolder, int64_t start, int64_t 
     return id;
 }
 
-/** A call file read back; false when it isn't one (or names no take folder with a take.json in it). */
+/** A call file read back; false when it isn't one (or names no take folder with a manifest in it). */
 inline bool read (const juce::File& f, Call& c)
 {
     const auto j = juce::JSON::parse (f);
@@ -77,7 +77,9 @@ inline bool read (const juce::File& f, Call& c)
     const auto path = j.getProperty ("take", "").toString();
     if (path.isEmpty() || ! juce::File::isAbsolutePath (path)) return false;
     c.take = juce::File (path);
-    if (! c.take.isDirectory() || ! c.take.getChildFile ("take.json").existsAsFile()) return false;
+    // Its manifest: named after the folder (Vane since 2026-12-20, and any piece that follows), or take.json.
+    if (! c.take.isDirectory() || ! (c.take.getChildFile (c.take.getFileName() + ".json").existsAsFile()
+                                     || c.take.getChildFile ("take.json").existsAsFile())) return false;
     c.id = j.getProperty ("id", "").toString();
     c.piece = j.getProperty ("piece", "").toString();
     c.start = (juce::int64) j.getProperty ("start", 0);

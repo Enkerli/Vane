@@ -7,6 +7,9 @@
 // played. Keep writes a take: the MIDI, the audio and the settings that made it.
 //
 //   <Music>/Vane/Takes/<date time> <Sound>/   (iPad: <App Group>/Takes/Vane/..., else <Documents>/Takes/...)
+//   Each file is named after the folder ("<date time> <Sound>.mid" and so on, since 2026-12-20), so a file
+//   that leaves its folder still says which take it is; below, "take" stands for that name. Takes kept
+//   before then use take.mid, take.wav, take.vanepreset and take.json, and still open (takeFile()).
 //     take.mid         the MIDI as it arrived, as a type-0 file; it starts with a marker naming the Sound,
 //                      at the host's tempo when it has one (else 120 bpm) and its time signature if it has
 //                      one, its times matching take.wav
@@ -210,7 +213,7 @@ public:
         juce::Array<juce::var> out;
         for (auto& d : dirs)
         {
-            auto j = juce::JSON::parse (d.getChildFile ("take.json"));
+            auto j = juce::JSON::parse (takeFile (d, ".json", "take.json"));
             if (auto* o = j.getDynamicObject()) { o->setProperty ("path", d.getFullPathName()); out.add (j); }
             if (out.size() >= 50) break;
         }
@@ -228,12 +231,24 @@ private:
         auto* o = new juce::DynamicObject(); o->setProperty ("error", why); return juce::var (o);
     }
 
+public:
+    /** One of a take folder's files: "<folder name><ext>" (since 2026-12-20), else the older name. */
+    static juce::File takeFile (const juce::File& dir, const juce::String& ext, const juce::String& older)
+    {
+        const auto own = dir.getChildFile (dir.getFileName() + ext);
+        return own.existsAsFile() || ! dir.getChildFile (older).existsAsFile() ? own : dir.getChildFile (older);
+    }
+
+private:
     static juce::var write (const Take& t)
     {
         const auto safe = juce::File::createLegalFileName (t.sound).substring (0, 60);
         takesFolder().createDirectory();
         auto dir = takesFolder().getNonexistentChildFile (t.when.formatted ("%Y-%m-%d %H-%M-%S") + " " + safe, "", false);
         if (! dir.createDirectory()) return error ("could not create " + dir.getFullPathName());
+        // Every file named after the take's folder, so each still says which take it is out of its folder.
+        const auto stem = dir.getFileName();
+        const auto midName = stem + ".mid", wavName = stem + ".wav", presetName = stem + ".vanepreset", jsonName = stem + ".json";
 
         // audio
         {
@@ -244,7 +259,7 @@ private:
                 buf.setSample (1, i, t.audio[(size_t) i * 2 + 1] / 32767.0f);
             }
             juce::WavAudioFormat wav;
-            std::unique_ptr<juce::OutputStream> os (dir.getChildFile ("take.wav").createOutputStream());
+            std::unique_ptr<juce::OutputStream> os (dir.getChildFile (wavName).createOutputStream());
             if (os != nullptr)
                 if (auto* w = wav.createWriterFor (os.get(), t.sr, 2, 16, {}, 0)) { os.release(); std::unique_ptr<juce::AudioFormatWriter> wr (w); wr->writeFromAudioSampleBuffer (buf, 0, t.frames); }
         }
@@ -256,7 +271,7 @@ private:
             juce::MidiMessageSequence seq;
             seq.addEvent (juce::MidiMessage::tempoMetaEvent (usPerQuarter), 0.0);
             if (t.meterNum > 0) seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (t.meterNum, t.meterDen), 0.0);
-            seq.addEvent (juce::MidiMessage::textMetaEvent (6, "Vane take: " + t.sound + " (settings: take.vanepreset)"), 0.0);
+            seq.addEvent (juce::MidiMessage::textMetaEvent (6, "Vane take: " + t.sound + " (settings: " + presetName + ")"), 0.0);
             for (size_t i = 1; i < t.sounds.size(); ++i)
                 seq.addEvent (juce::MidiMessage::textMetaEvent (6, (t.sounds[i].edit ? "Edited: " : "Sound: ") + t.sounds[i].name),
                               (double) t.sounds[i].pos / t.sr * ticksPerSecond);
@@ -264,16 +279,16 @@ private:
                 seq.addEvent (juce::MidiMessage (e.bytes, e.size), (double) (e.pos - t.start) / t.sr * ticksPerSecond);
             seq.updateMatchedPairs();
             juce::MidiFile mf; mf.setTicksPerQuarterNote (960); mf.addTrack (seq);
-            juce::FileOutputStream fos (dir.getChildFile ("take.mid"));
+            juce::FileOutputStream fos (dir.getChildFile (midName));
             if (fos.openedOk()) { fos.setPosition (0); fos.truncate(); mf.writeTo (fos, 0); }
         }
-        if (t.state.isNotEmpty()) dir.getChildFile ("take.vanepreset").replaceWithText (t.state);
+        if (t.state.isNotEmpty()) dir.getChildFile (presetName).replaceWithText (t.state);
         juce::Array<juce::var> soundList;
         for (size_t i = 0; i < t.sounds.size(); ++i)
         {
             const auto& sn = t.sounds[i];
             const double at = (double) sn.pos / t.sr;
-            juce::String file = "take.vanepreset";
+            juce::String file = presetName;
             if (i > 0 && sn.state.isNotEmpty())
             {
                 const int secs = (int) at;
@@ -296,10 +311,10 @@ private:
         o->setProperty ("tempoFrom", t.fromHost ? "host" : "default");   // "default": the host gave none, 120 bpm
         if (t.meterNum > 0) o->setProperty ("timeSignature", juce::String (t.meterNum) + "/" + juce::String (t.meterDen));
         o->setProperty ("notes", (int) std::count_if (t.midi.begin(), t.midi.end(), [] (const MidiEvent& e) { return (e.bytes[0] & 0xF0) == 0x90 && e.bytes[2] > 0; }));
-        o->setProperty ("files", juce::var (juce::Array<juce::var> { "take.mid", "take.wav", "take.vanepreset" }));
+        o->setProperty ("files", juce::var (juce::Array<juce::var> { midName, wavName, presetName }));
         if (soundList.size() > 1) o->setProperty ("sounds", juce::var (soundList));
         juce::var json (o);
-        dir.getChildFile ("take.json").replaceWithText (juce::JSON::toString (json));
+        dir.getChildFile (jsonName).replaceWithText (juce::JSON::toString (json));
         {
            #ifdef JucePlugin_VersionString
             const juce::String version (JucePlugin_VersionString);

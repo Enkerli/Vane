@@ -45,10 +45,15 @@ public:
         expect (secs > 2.0 && secs < 4.5, "phrase length " + juce::String (secs));   // 3.0-0.3 .. 5.2+1.5
         expectEquals ((int) got.getProperty ("notes", 0), 2);
         const juce::File take (got.getProperty ("path", "").toString());
-        expect (take.getChildFile ("take.wav").getSize() > 44, "take.wav written");
-        expect (take.getChildFile ("take.mid").getSize() > 20, "take.mid written");
-        expectEquals (take.getChildFile ("take.vanepreset").loadFileAsString(), juce::String ("<Vane/>"));
-        { juce::MidiFile mf; juce::FileInputStream in (take.getChildFile ("take.mid")); expect (mf.readFrom (in), "take.mid reads back");
+        // Every file is named after the take's folder (Alex, 2026-12-20), none of them "take.*".
+        const auto own = [&take] (const char* ext) { return take.getChildFile (take.getFileName() + ext); };
+        expect (own (".wav").getSize() > 44, "<take>.wav written");
+        expect (own (".mid").getSize() > 20, "<take>.mid written");
+        expect (own (".json").existsAsFile(), "<take>.json written");
+        expectEquals (own (".vanepreset").loadFileAsString(), juce::String ("<Vane/>"));
+        expect (take.findChildFiles (juce::File::findFiles, false, "take.*").isEmpty(), "no file is called take.*");
+        expectEquals (vane::TakeKeeper::takeFile (take, ".mid", "take.mid"), own (".mid"));
+        { juce::MidiFile mf; juce::FileInputStream in (own (".mid")); expect (mf.readFrom (in), "<take>.mid reads back");
           int ons = 0; for (auto* e : *mf.getTrack (0)) if (e->message.isNoteOn()) ++ons; expectEquals (ons, 2); }
 
         beginTest ("every Sound played during the take is kept, where it started");
@@ -64,7 +69,7 @@ public:
                 expectWithinAbsoluteError ((double) (*sounds)[1].getProperty ("at", 0.0), 4.0 - (3.0 - 0.3), 0.05);
                 expectEquals (take.getChildFile ((*sounds)[2].getProperty ("file", "").toString()).loadFileAsString(), juce::String ("<Vane other=\"2\"/>"));
             }
-            juce::MidiFile mf; juce::FileInputStream in (take.getChildFile ("take.mid")); mf.readFrom (in);
+            juce::MidiFile mf; juce::FileInputStream in (own (".mid")); mf.readFrom (in);
             int marks = 0; for (auto* e : *mf.getTrack (0)) if (e->message.isTextMetaEvent() && e->message.getTextFromTextMetaEvent().contains ("Other Sound")) ++marks;
             expectEquals (marks, 2);
         }
@@ -155,7 +160,8 @@ public:
             expectWithinAbsoluteError ((double) got.getProperty ("bpm", 0.0), 132.0, 0.001);
             expectEquals (got.getProperty ("timeSignature", "").toString(), juce::String ("3/4"));
             expectEquals (got.getProperty ("tempoFrom", "").toString(), juce::String ("host"));
-            juce::MidiFile mf; juce::FileInputStream in (juce::File (got.getProperty ("path", "").toString()).getChildFile ("take.mid")); mf.readFrom (in);
+            juce::MidiFile mf; const juce::File dir2 (got.getProperty ("path", "").toString());
+            juce::FileInputStream in (vane::TakeKeeper::takeFile (dir2, ".mid", "take.mid")); mf.readFrom (in);
             double tempo = 0.0, on = -1.0, off = -1.0, onBeat = -1.0;
             int num = 0, den = 0;
             for (auto* e : *mf.getTrack (0)) if (e->message.isTempoMetaEvent()) tempo = 60.0 / e->message.getTempoSecondsPerQuarterNote();

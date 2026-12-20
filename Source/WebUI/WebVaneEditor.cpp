@@ -360,8 +360,9 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
             if (a.isEmpty()) return;
             // "file": one of the take's Sounds (sounds/...), else the one it starts with; never outside the take
             const juce::File dir (a[0]["path"].toString());
-            auto rel = a[0].getProperty ("file", "take.vanepreset").toString();
-            if (rel.contains ("..") || ! rel.endsWith (".vanepreset")) rel = "take.vanepreset";
+            const auto first = vane::TakeKeeper::takeFile (dir, ".vanepreset", "take.vanepreset");   // the Sound it starts with
+            auto rel = a[0].getProperty ("file", first.getFileName()).toString();
+            if (rel.contains ("..") || ! rel.endsWith (".vanepreset")) rel = first.getFileName();
             const juce::File f = dir.getChildFile (rel);
             if (auto x = juce::parseXML (f)) {
                 juce::MemoryBlock mb; juce::AudioProcessor::copyXmlToBinary (*x, mb);
@@ -397,7 +398,7 @@ juce::WebBrowserComponent::Options WebVaneEditor::buildOptions (WebVaneEditor* o
                     owner->fileChooser.reset();
                 });
            #else
-            d.getChildFile ("take.wav").revealToUser();
+            vane::TakeKeeper::takeFile (d, ".wav", "take.wav").revealToUser();
            #endif
         })
         // Portable text export/import of the CURRENT patch (full APVTS state).
