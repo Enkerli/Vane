@@ -204,7 +204,7 @@ smoothing. Chording would then be extra engines at intervals from the tracked no
 
 - **Voice input.** An input bus "Voice" (mono; stereo is averaged). In Standalone it is the main input and on
   (JUCE gives Standalone only its main buses, and starts with input muted: unmute it in the Standalone
-  options); in AU, VST3 and CLAP it is an input hosts may switch on. Not on Linux/LV2. The Standalone asks for
+  options); in AU, VST3 and CLAP it is an input hosts may switch on. Not in Vane on Linux (it would change the ports of its LV2 in saved sessions); Vane FX has it there too. The Standalone asks for
   microphone permission (`MICROPHONE_PERMISSION_ENABLED` in `CMakeLists.txt`, which also writes the usage text
   to every format's Info.plist).
 - **Tracker in `processBlock`**, before the buffer is cleared; its answers are published once per block in
