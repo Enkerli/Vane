@@ -836,10 +836,11 @@ void CushionEditor::ask (const juce::String& title, const juce::String& message,
                          bool withName, const juce::String& name, std::function<void (juce::String)> then)
 {
     dialog = std::make_unique<cushionui::Dialog> (look.palette(), title, message, yes, withName, name);
-    dialog->onDone = [this, then] (bool ok, juce::String typed)
+    // Made here, not in the inner lambda's capture: MSVC reads `this` there as the outer lambda.
+    dialog->onDone = [safe = juce::Component::SafePointer<CushionEditor> (this), then] (bool ok, juce::String typed)
     {
         // (the dialog goes on the next message: this runs inside its button's click)
-        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<CushionEditor> (this), ok, typed, then]
+        juce::MessageManager::callAsync ([safe, ok, typed, then]
         {
             if (safe == nullptr) return;
             safe->dialog.reset();
