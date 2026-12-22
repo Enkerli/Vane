@@ -148,13 +148,14 @@ set(PLUGIN_BASE_PROPS
 # A MIDI-controlled effect ("music effect" in AU terms) with its audio input on:
 # insert it on an audio track (a microphone, a voice, a CV signal) and send it
 # MIDI. This is how the Voice input reaches hosts that give instruments no audio
-# (docs/voice-input.md). Same code and parameters as Vane; macOS and iOS for now.
+# (docs/voice-input.md). Same code and parameters as Vane, on every platform but the
+# headless MODEP build (which has no use for a voice input).
 # It comes with its own app ("Vane FX"), a standalone that plays from the device's
 # input; on iOS that app also carries the AUv3.
-if(IS_MACOS OR IS_IOS)
-    option(VANE_BUILD_FX "Also build Vane FX, the effect version with an audio input" ON)
-else()
+if(IS_LINUX AND VANE_LINUX_HEADLESS)
     set(VANE_BUILD_FX OFF)
+else()
+    option(VANE_BUILD_FX "Also build Vane FX, the effect version with an audio input" ON)
 endif()
 set(PLUGIN_FX_PROPS
     COMPANY_NAME                "Enkerli"
@@ -308,6 +309,27 @@ elseif(IS_LINUX)
         LV2_URI                     "https://enkerli.com/plugins/vane"
         COPY_PLUGIN_AFTER_BUILD     ${ENKERLI_INSTALL_PLUGINS}
     )
+    if(VANE_BUILD_FX)
+        juce_add_plugin(VaneFX
+            ${PLUGIN_FX_PROPS}
+            FORMATS                     ${_vane_linux_formats}
+            NEEDS_WEB_BROWSER           ${_vane_linux_browser}
+            LV2_URI                     "https://enkerli.com/plugins/vane-fx"
+            COPY_PLUGIN_AFTER_BUILD     ${ENKERLI_INSTALL_PLUGINS}
+        )
+        target_compile_definitions(VaneFX PUBLIC VANE_FX=1)
+        list(APPEND VANE_PLUGIN_TARGETS VaneFX)
+        # JUCE generates its WebKit helper (embedded for NEEDS_WEB_BROWSER) once per directory, as sources of a
+        # library both plugins link; with Make each plugin then runs that generation, and in a parallel build the
+        # two collide (BinaryData1.cpp renamed away under the other). One target makes it first, for both.
+        get_directory_property(_vane_helper JUCE_EMBEDDED_LINUX_SUBPROCESS_TARGET)
+        if(_vane_helper)
+            get_target_property(_vane_helper_src ${_vane_helper} INTERFACE_SOURCES)
+            add_custom_target(VaneLinuxHelperData DEPENDS ${_vane_helper_src})
+            add_dependencies(Vane VaneLinuxHelperData)
+            add_dependencies(VaneFX VaneLinuxHelperData)
+        endif()
+    endif()
 else()
     # Windows (and any other desktop): VST3 is the plugin format there, and the
     # WebView needs the modern backend (NEEDS_WEB_BROWSER → WebView2 below).
@@ -318,13 +340,24 @@ else()
         NEEDS_CURL                  FALSE
         COPY_PLUGIN_AFTER_BUILD     FALSE
     )
+    if(VANE_BUILD_FX)
+        juce_add_plugin(VaneFX
+            ${PLUGIN_FX_PROPS}
+            FORMATS                     VST3 Standalone
+            NEEDS_WEB_BROWSER           TRUE
+            NEEDS_CURL                  FALSE
+            COPY_PLUGIN_AFTER_BUILD     FALSE
+        )
+        target_compile_definitions(VaneFX PUBLIC VANE_FX=1)
+        list(APPEND VANE_PLUGIN_TARGETS VaneFX)
+    endif()
 endif()
 
 # Windows: the WebView UI needs the Edge/WebView2 backend and its SDK headers,
 # which JUCE doesn't vendor. Enable the backend and fetch the NuGet (a zip) so
 # every target built after this (incl. Vane_CLAP) sees <WebView2.h>.
 if(WIN32)
-    target_compile_definitions(Vane PUBLIC JUCE_USE_WIN_WEBVIEW2=1)
+    vane_targets(target_compile_definitions PUBLIC JUCE_USE_WIN_WEBVIEW2=1)
     include(FetchContent)
     FetchContent_Declare(webview2
         URL https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2792.45
@@ -853,14 +886,10 @@ endforeach()
 
 # ── Cushion, the section reverb, built with Vane ──────────────────────────────
 # Cushion is its own plugin (an audio effect with its own panel: Cushion/README.md). On macOS it is built here
-# too, so the build that makes Vane and Vane FX also makes Cushion.component and Cushion.vst3 (and installs them
-# beside Vane's when ENKERLI_INSTALL_PLUGINS is on). Only the plugin: its tools and tests stay in Cushion's own
-# build (cmake -S Cushion). -DVANE_BUILD_CUSHION=OFF to skip it; ON elsewhere to try it there.
-if(IS_MACOS)
-    option(VANE_BUILD_CUSHION "Also build Cushion, the section reverb (its own plugin)" ON)
-else()
-    option(VANE_BUILD_CUSHION "Also build Cushion, the section reverb (its own plugin)" OFF)
-endif()
+# too, so the build that makes Vane and Vane FX also makes Cushion (AU and VST3 on macOS, VST3 and LV2 on Linux,
+# VST3 on Windows), installed beside Vane's when ENKERLI_INSTALL_PLUGINS is on. Only the plugin: its tools and
+# tests stay in Cushion's own build (cmake -S Cushion). -DVANE_BUILD_CUSHION=OFF to skip it.
+option(VANE_BUILD_CUSHION "Also build Cushion, the section reverb (its own plugin)" ON)
 if(VANE_BUILD_CUSHION AND NOT IS_IOS AND NOT VANE_LINUX_HEADLESS)
     set(CUSHION_PLUGIN ON CACHE BOOL "" FORCE)
     add_subdirectory(Cushion)

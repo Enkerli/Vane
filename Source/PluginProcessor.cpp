@@ -28,7 +28,9 @@
 
 VaneProcessor::VaneProcessor()
     : AudioProcessor(BusesProperties()
-#if ! JUCE_LINUX
+#if ! JUCE_LINUX || (defined(VANE_FX) && VANE_FX)
+        // Not in Vane on Linux, where an input would change the ports of its LV2 in saved sessions;
+        // Vane FX has it everywhere, being nothing without it.
         // A voice to follow (docs/voice-input.md). Standalone only sees its main buses and starts with
         // input muted, so there it is on; plugin formats offer it as an input hosts may switch on.
         .withInput("Voice", VANE_VOICE_INPUT_SET, VANE_VOICE_INPUT_ON_BY_DEFAULT)
