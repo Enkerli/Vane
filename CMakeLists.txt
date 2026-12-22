@@ -319,6 +319,16 @@ elseif(IS_LINUX)
         )
         target_compile_definitions(VaneFX PUBLIC VANE_FX=1)
         list(APPEND VANE_PLUGIN_TARGETS VaneFX)
+        # JUCE generates its WebKit helper (embedded for NEEDS_WEB_BROWSER) once per directory, as sources of a
+        # library both plugins link; with Make each plugin then runs that generation, and in a parallel build the
+        # two collide (BinaryData1.cpp renamed away under the other). One target makes it first, for both.
+        get_directory_property(_vane_helper JUCE_EMBEDDED_LINUX_SUBPROCESS_TARGET)
+        if(_vane_helper)
+            get_target_property(_vane_helper_src ${_vane_helper} INTERFACE_SOURCES)
+            add_custom_target(VaneLinuxHelperData DEPENDS ${_vane_helper_src})
+            add_dependencies(Vane VaneLinuxHelperData)
+            add_dependencies(VaneFX VaneLinuxHelperData)
+        endif()
     endif()
 else()
     # Windows (and any other desktop): VST3 is the plugin format there, and the
