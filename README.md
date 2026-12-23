@@ -61,6 +61,14 @@ which reflows to one pane at a time on a narrow iPad/AUv3 window.
     named, plus a breath-driven onset chiff. See [docs/windcore.md](docs/windcore.md) for playing
     and patching it, and [WindCore/README.md](WindCore/README.md) for how it works.
 
+- **Clair** — the suite's sample-free electric piano (Clair EP, CC0, from mtilt-suite
+  `packages/clair`) as a sound source beside the reeds: two phase-modulation pairs, a short
+  struck partial and a small room of its own. Keys strike it at their velocity; pressure,
+  slide and a breath controller shape a held note; it keeps Vane's tunings, rigs, mono legato
+  (it slurs), unison and rotating chords. Its seventeen controls are parameters, and its six
+  sounds (Clearwater, Velvet Current, Ice Lantern, Pocket Wire, Air Choir, Orbit Glass) are
+  presets that come with every CI build. See `Source/Synth/ClairPack.h`.
+
 ## Expression & control
 
 - **MPE** — full per-note pressure, slide (CC74), and pitchbend.

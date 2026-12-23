@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "Synth/ClairPack.h"
 #include "VaneIdentity.h"
 #include "SuiteLibraryCloud.h"
 #include <chrono>
@@ -25,6 +26,14 @@
 #else
  #define VANE_VOICE_INPUT_SET juce::AudioChannelSet::mono()
 #endif
+
+// The reed-model packs every build has, after any a build adds (ReedModelPack.h packs()): Clair, the suite's EP.
+std::vector<vane::reedpack::Registration> vane::reedpack::builtIns()
+{
+    std::vector<Registration> r;
+    r.push_back (vane::clairpack::registration());
+    return r;
+}
 
 VaneProcessor::VaneProcessor()
     : AudioProcessor(BusesProperties()
@@ -95,7 +104,7 @@ VaneProcessor::VaneProcessor()
     // Extra reed models (ReedModelPack.h): one pack per registration, its models after MiniSax and WindCore.
     {
         int first = vane::reedmodel::kFirstExtra;
-        for (const auto& r : vane::reedpack::registry()) {
+        for (const auto& r : vane::reedpack::packs()) {
             PackSlot slot; slot.pack = r.create ? r.create() : nullptr; slot.first = first; slot.count = r.models.size();
             if (slot.pack != nullptr) {
                 slot.pack->attach(apvts);
@@ -927,6 +936,7 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         info.voiceActive = modMatrix.voiceInput.active.load(std::memory_order_relaxed);
         info.voiceOpen = modMatrix.voiceInput.open.load(std::memory_order_relaxed);
         info.voiceVowel = voiceTracker.vowel;
+        info.breathSeen = sawBreathSource;
         slot.pack->beginBlock(info);
     }
     struct PackTimer {
@@ -960,6 +970,15 @@ void VaneProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         // Rig routing: a channel only feeds the mod matrix if its "mod" role is on.
         const bool modOK = ! chValid
                         || (routeModMask.load (std::memory_order_relaxed) & (1u << (ch - 1)));
+        // The Breath macro's own source speaking (for models that take breath only from a breath controller):
+        // its CC, or pressure when the macro reads aftertouch or MPE pressure. Latched, like sawRealExpression.
+        {
+            const int bSrc = pMacroBreathSrc ? (int) std::lround(pMacroBreathSrc->load()) : 0;
+            const int bCC  = pMacroBreathCC  ? (int) std::lround(pMacroBreathCC->load())  : 2;
+            if ((bSrc == 0 && msg.isController() && msg.getControllerNumber() == bCC)
+                || (bSrc != 0 && msg.isChannelPressure() && msg.getChannelPressureValue() > 0))
+                sawBreathSource = true;
+        }
         if (msg.isController()) {
             const int cc = msg.getControllerNumber();
             // Keep from a pedal or a button: the Keep CC going from below 64 to 64 or more.
@@ -2023,7 +2042,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout VaneProcessor::createParamet
         juce::ParameterID{"waveguideModel", 1}, "Waveguide Model",
         vane::reedmodel::names(), vane::reedmodel::defaultIndex()));   // WindCore unless a pack or preset says otherwise
     // Extra reed models built in (ReedModelPack.h) add their own parameters here.
-    for (const auto& r : vane::reedpack::registry())
+    for (const auto& r : vane::reedpack::packs())
         if (r.addParameters) r.addParameters(layout);
     // A voice on the audio input articulates WindCore (docs/voice-input.md): Voice Tongue stops the
     // reed while the mouth is closed and re-attacks it at each consonant; Voice Onset Noise adds the

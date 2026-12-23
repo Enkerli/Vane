@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Vane presetName="Clair Air Choir" reedModel="Clair" routingV="2">
+  <PARAM id="clairBell" value="0.39"/>
+  <PARAM id="clairBody" value="0.24"/>
+  <PARAM id="clairBreath" value="0.94"/>
+  <PARAM id="clairDecay" value="3.7"/>
+  <PARAM id="clairPress" value="0.94"/>
+  <PARAM id="clairRatio" value="4.0"/>
+  <PARAM id="clairRelease" value="0.62"/>
+  <PARAM id="clairRing" value="1.15"/>
+  <PARAM id="clairShimmer" value="0.6"/>
+  <PARAM id="clairSlide" value="0.8"/>
+  <PARAM id="clairSpace" value="0.34"/>
+  <PARAM id="clairStretch" value="0.25"/>
+  <PARAM id="clairStrike" value="0.14"/>
+  <PARAM id="clairSustain" value="0.39"/>
+  <PARAM id="clairTremolo" value="0.08"/>
+  <PARAM id="clairTrim" value="0.86"/>
+  <PARAM id="clairVelocity" value="0.75"/>
+  <PARAM id="waveguideModel" value="2.0"/>
+  <PARAM id="waveguideOn" value="1.0"/>
+</Vane>

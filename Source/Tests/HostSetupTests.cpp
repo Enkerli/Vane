@@ -160,7 +160,7 @@ private:
     {
         beginTest ("a new instance starts on WindCore unless a pack names its own");
         bool named = false;
-        for (const auto& r : vane::reedpack::registry()) named = named || r.defaultModel.isNotEmpty();
+        for (const auto& r : vane::reedpack::packs()) named = named || r.defaultModel.isNotEmpty();
         if (! named) expectEquals (vane::reedmodel::defaultIndex(), (int) vane::reedmodel::WindCore);
         auto p = make();
         if (auto* m = dynamic_cast<juce::AudioParameterChoice*> (p->apvts.getParameter ("waveguideModel")))

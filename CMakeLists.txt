@@ -480,6 +480,17 @@ if(NOT EXISTS "${VANE_WEBUI_DIR}/index.html")
         "mtilt-suite monorepo (apps/vane). Check out mtilt-suite (or a folder still named music-suite) next to this repo, "
         "set VANE_WEBUI_DIR in webui.local.cmake, or export MTILT_SUITE=/path/to/the/checkout.")
 endif()
+# Clair (Source/Synth/ClairPack.h): the suite's Clair EP voice, header only, from the same mtilt-suite
+# checkout as the page (packages/clair/cpp/Clair.hpp), so Vane plays the one copy the suite keeps.
+get_filename_component(VANE_CLAIR_DIR "${VANE_WEBUI_DIR}/../../packages/clair/cpp" ABSOLUTE)
+if(NOT EXISTS "${VANE_CLAIR_DIR}/Clair.hpp")
+    message(FATAL_ERROR
+        "Clair.hpp not found at ${VANE_CLAIR_DIR}: Vane takes its Clair engine from the mtilt-suite checkout "
+        "that holds its page (packages/clair/cpp). Update that checkout (Clair came into mtilt-suite on 2026-12-22).")
+endif()
+vane_targets(target_include_directories PRIVATE "${VANE_CLAIR_DIR}")
+include_directories("${VANE_CLAIR_DIR}")   # the tools and self test below compile the processor too
+
 juce_add_binary_data(VaneWebUI
     HEADER_NAME BinaryDataWebUI.h
     NAMESPACE   BinaryData
@@ -790,7 +801,7 @@ target_sources(VaneSelfTest PRIVATE
     Source/Profile/ProfileManager.cpp Source/WebUI/WebVaneEditor.cpp
     Source/Tests/ModMatrixTests.cpp Source/Tests/StringSafetyTests.cpp Source/Tests/TuningTests.cpp
     Source/Tests/TransientTests.cpp Source/Tests/WavetableTests.cpp Source/Tests/ChordTests.cpp
-    Source/Tests/Cc14Tests.cpp Source/Tests/ReedModelTests.cpp Source/Tests/TakeKeeperTests.cpp Source/Tests/PresetFactsTests.cpp Source/Tests/HostSetupTests.cpp)
+    Source/Tests/Cc14Tests.cpp Source/Tests/ReedModelTests.cpp Source/Tests/TakeKeeperTests.cpp Source/Tests/PresetFactsTests.cpp Source/Tests/HostSetupTests.cpp Source/Tests/ClairTests.cpp)
 target_include_directories(VaneSelfTest PRIVATE Source MiniSax/Source WindCore "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(VaneSelfTest PUBLIC
     JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1
@@ -815,18 +826,26 @@ target_link_libraries(VaneSelfTest PRIVATE
 
 # ── Factory presets (optional) ───────────────────────────────────────────────
 #   cmake -B build -DVANE_FACTORY_PRESETS_DIR=/path/to/folder
-# Every .vanepreset in the folder is compiled in and written into the presets folder
+#   cmake -B build "-DVANE_FACTORY_PRESETS_DIR=Assets/presets/Clair;Assets/presets/Diosynth"
+# Every .vanepreset in the folder (or folders: a CMake list; a relative path is from this
+# repository) is compiled in and written into the presets folder
 # the first time the plug-in or the app starts without it: on iPad, where the AUv3 and
 # the app each have their own folder and nothing can be copied there, it is how a build
 # comes with presets. A preset already there is kept (it may have been edited); one
-# deleted comes back at the next start. Without the option there are none.
-set(VANE_FACTORY_PRESETS_DIR "" CACHE PATH "Folder of .vanepreset files compiled in as factory presets; empty = none")
+# deleted comes back at the next start. Without the option there are none. CI builds
+# pass Assets/presets/Clair (.github/workflows/ci.yml).
+set(VANE_FACTORY_PRESETS_DIR "" CACHE STRING "Folder(s) of .vanepreset files compiled in as factory presets; empty = none")
 if(VANE_FACTORY_PRESETS_DIR)
-    file(GLOB _vane_factory_presets CONFIGURE_DEPENDS "${VANE_FACTORY_PRESETS_DIR}/*.vanepreset")
+    set(_vane_factory_presets "")
+    foreach(_dir IN LISTS VANE_FACTORY_PRESETS_DIR)
+        get_filename_component(_dir "${_dir}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        file(GLOB _found CONFIGURE_DEPENDS "${_dir}/*.vanepreset")
+        if(NOT _found)
+            message(FATAL_ERROR "VANE_FACTORY_PRESETS_DIR: ${_dir} has no .vanepreset files")
+        endif()
+        list(APPEND _vane_factory_presets ${_found})
+    endforeach()
     list(LENGTH _vane_factory_presets _n)
-    if(_n EQUAL 0)
-        message(FATAL_ERROR "VANE_FACTORY_PRESETS_DIR=${VANE_FACTORY_PRESETS_DIR} has no .vanepreset files")
-    endif()
     message(STATUS "Vane: ${_n} factory presets from ${VANE_FACTORY_PRESETS_DIR}")
     juce_add_binary_data(VaneFactoryPresets HEADER_NAME BinaryDataPresets.h NAMESPACE BinaryDataPresets
         SOURCES ${_vane_factory_presets})
