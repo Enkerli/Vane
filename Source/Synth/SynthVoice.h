@@ -504,6 +504,7 @@ private:
     float pitchbend = 0.0f;   // -1..1
     float masterBend = 0.0f;  // member-channel notes: the master channel's bend, -1..1 (see masterShareOf)
     float velocity  = 0.0f;   // 0..1
+    float packBreathMacro = 0.0f;   // this block's Breath macro alone (reedpack::Frame::breathMacro)
     float keytrackVal = 0.0f; // note pitch, bipolar around C4 (note 60), ±4 oct → ±1
     float activeMorphForMeter = 0.0f;   // last block's modulated morph 0..1
 

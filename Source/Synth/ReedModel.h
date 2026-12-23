@@ -6,8 +6,8 @@
 // A name this build does not offer loads as WindCore, and the player is told. A state with no name (saved
 // before this) keeps its number, unless a pack recognises it as one of its own older saves.
 //
-// The models after these two come from the extra reed-model packs built in (ReedModelPack.h), in the
-// order they registered.
+// The models after these two come from the reed-model packs (ReedModelPack.h packs()): the extra ones a
+// build adds, in the order they registered, then the built-in ones (Clair).
 #include <juce_data_structures/juce_data_structures.h>
 #include <juce_core/juce_core.h>
 #include "Synth/ReedModelPack.h"
@@ -20,7 +20,7 @@ namespace vane::reedmodel
     {
         static const juce::StringArray n = [] {
             juce::StringArray all { "MiniSax", "WindCore" };
-            for (const auto& r : reedpack::registry()) all.addArray (r.models);
+            for (const auto& r : reedpack::packs()) all.addArray (r.models);
             return all;
         }();
         return n;
@@ -32,7 +32,7 @@ namespace vane::reedmodel
     inline int defaultIndex()
     {
         int index = WindCore;
-        for (const auto& r : reedpack::registry())
+        for (const auto& r : reedpack::packs())
             if (r.defaultModel.isNotEmpty() && names().contains (r.defaultModel)) index = names().indexOf (r.defaultModel);
         return index;
     }
@@ -71,7 +71,7 @@ namespace vane::reedmodel
             }
         }
         else
-            for (const auto& r : reedpack::registry())
+            for (const auto& r : reedpack::packs())
                 if (r.legacyModel && (index = r.legacyModel (state)) >= 0) break;
         if (index < 0) return {};
         auto* param = state.getChildByAttribute ("id", "waveguideModel");

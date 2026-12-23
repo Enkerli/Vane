@@ -795,6 +795,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
             }
             else synthBreath.reset();
         }
+        packBreathMacro = clamp01(breathM);   // the Breath macro alone, for packs that answer a breath controller (Clair)
         wgBreath = clamp01(std::max({ breathM, exprM, pressure,
                                       veloMix * std::sqrt(velocity), synth }));
         wgIn.params.breath = wgBreath;
@@ -1120,6 +1121,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& buffer,
                     vane::reedpack::Frame fr;
                     fr.in = wgIn; fr.basePitchHz = packHzNow;
                     fr.note = soundingNote(currentlyPlayingNote.initialNote);
+                    fr.velocity = velocity; fr.pressure = pressure; fr.slide = slide; fr.breathMacro = packBreathMacro;
                     if (!unisonOn) {
                         pack->post(this, 0, startSample + i, fr);
                     } else {

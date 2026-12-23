@@ -29,6 +29,12 @@ namespace vane::reedpack
         float pitchMul = 1.0f;         // this slot's detune or chord interval, as a ratio (1 = none)
         int note = 60;                 // the sounding note (after Transpose), plus the slot's chord interval
         float panL = 1.0f, panR = 1.0f;
+        // The note's own expression, for a model that answers keys as well as breath (Clair):
+        float velocity = 1.0f;         // the note-on velocity, 0..1
+        float pressure = 0.0f;         // per-note (MPE) or channel pressure, 0..1
+        float slide = 0.0f;            // CC74, 0..1
+        float breathMacro = 0.0f;      // the Breath macro alone (its CC, aftertouch or pressure), 0..1; in.params.breath
+                                       // is the breath the reed blows (that, expression, pressure, velocity or synthetic)
     };
 
     struct BlockInfo
@@ -40,6 +46,8 @@ namespace vane::reedpack
         bool voiceActive = false;      // a voice is on the audio input (docs/voice-input.md)
         bool voiceOpen = false;        // and its mouth is open
         float voiceVowel = 0.5f;       // its vowel on the oo..ah..ee line (0..1)
+        bool breathSeen = false;       // the Breath macro's own source has sent something on this instance
+                                       // (a breath controller is there): latched, like synthetic breath's Auto
     };
 
     class Pack
@@ -100,4 +108,19 @@ namespace vane::reedpack
     // A pack registers itself from a static object in its own source file, which also defines
     // extern "C" void vane_extra_models_link() {} (see above).
     struct Registrar { explicit Registrar (Registration r) { registry().push_back (std::move (r)); } };
+
+    // The packs every build has (ReedPacks.h lists them), after the ones a build adds.
+    std::vector<Registration> builtIns();
+
+    // Every pack this build has, in the order of their waveguideModel choices: the extra packs as they
+    // registered, then the built-in ones. Read it after static initialisation (it is built on first use).
+    inline const std::vector<Registration>& packs()
+    {
+        static const std::vector<Registration> all = [] {
+            auto v = registry();
+            for (auto& r : builtIns()) v.push_back (std::move (r));
+            return v;
+        }();
+        return all;
+    }
 }

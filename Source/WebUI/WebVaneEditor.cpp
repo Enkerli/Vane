@@ -60,13 +60,13 @@ const ParamPair kParamMap[] = {
 };
 juce::String uiToApvts (const juce::String& ui) {
     for (auto& p : kParamMap) if (ui == p.ui) return p.apvts;
-    for (const auto& r : vane::reedpack::registry())   // extra reed models' own controls
+    for (const auto& r : vane::reedpack::packs())   // extra reed models' own controls
         for (const auto& k : r.panelKeys) if (ui == k.first) return k.second;
     return ui;   // pass-through (e.g. already an APVTS id)
 }
 juce::String apvtsToUi (const juce::String& apvts) {
     for (auto& p : kParamMap) if (apvts == p.apvts) return p.ui;
-    for (const auto& r : vane::reedpack::registry())
+    for (const auto& r : vane::reedpack::packs())
         for (const auto& k : r.panelKeys) if (apvts == k.second) return k.first;
     return {};   // empty = not a mapped patch param
 }
@@ -1096,7 +1096,7 @@ void WebVaneEditor::sendInitialState()
     }
     webView.emitEventIfBrowserIsVisible ("panelStore", makeObj ({ { "data", panelStoreRead() } }));   // before the preset list
     for (auto& p : kParamMap) emitParam (p.apvts);
-    for (const auto& r : vane::reedpack::registry())
+    for (const auto& r : vane::reedpack::packs())
         for (const auto& k : r.panelKeys) emitParam (k.second);
     sendSlotState();
     sendPresetList();

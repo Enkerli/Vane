@@ -477,6 +477,7 @@ private:
     // packForModel / indexInPack map each waveguideModel index to its pack (null for MiniSax, WindCore).
     struct PackSlot { std::unique_ptr<vane::reedpack::Pack> pack; int first = 0, count = 0; };
     std::vector<PackSlot> reedPacks;
+    bool sawBreathSource = false;   // audio thread: the Breath macro's source has spoken (BlockInfo::breathSeen)
     // This block's controller and channel-pressure values (after 14-bit pairing, cc -1 = pressure), applied
     // in time order between render segments. A block with more than this many applies the rest at once.
     struct ControlEvent { int pos; int cc; float value; };
