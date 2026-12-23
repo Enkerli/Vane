@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Vane presetName="Clair Velvet Current" reedModel="Clair" routingV="2">
+  <PARAM id="clairBell" value="0.23"/>
+  <PARAM id="clairBody" value="0.68"/>
+  <PARAM id="clairBreath" value="0.5"/>
+  <PARAM id="clairDecay" value="2.5"/>
+  <PARAM id="clairPress" value="0.7"/>
+  <PARAM id="clairRatio" value="7.0"/>
+  <PARAM id="clairRelease" value="0.34"/>
+  <PARAM id="clairRing" value="0.26"/>
+  <PARAM id="clairShimmer" value="0.16"/>
+  <PARAM id="clairSlide" value="0.8"/>
+  <PARAM id="clairSpace" value="0.13"/>
+  <PARAM id="clairStretch" value="0.08"/>
+  <PARAM id="clairStrike" value="0.27"/>
+  <PARAM id="clairSustain" value="0.04"/>
+  <PARAM id="clairTremolo" value="0.49"/>
+  <PARAM id="clairTrim" value="1.02"/>
+  <PARAM id="clairVelocity" value="0.75"/>
+  <PARAM id="waveguideModel" value="2.0"/>
+  <PARAM id="waveguideOn" value="1.0"/>
+</Vane>

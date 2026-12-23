@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Vane presetName="Clair Clearwater" reedModel="Clair" routingV="2">
+  <PARAM id="clairBell" value="0.61"/>
+  <PARAM id="clairBody" value="0.49"/>
+  <PARAM id="clairBreath" value="0.5"/>
+  <PARAM id="clairDecay" value="3.1"/>
+  <PARAM id="clairPress" value="0.7"/>
+  <PARAM id="clairRatio" value="14.0"/>
+  <PARAM id="clairRelease" value="0.34"/>
+  <PARAM id="clairRing" value="0.55"/>
+  <PARAM id="clairShimmer" value="0.32"/>
+  <PARAM id="clairSlide" value="0.8"/>
+  <PARAM id="clairSpace" value="0.19"/>
+  <PARAM id="clairStretch" value="0.18"/>
+  <PARAM id="clairStrike" value="0.52"/>
+  <PARAM id="clairSustain" value="0.06"/>
+  <PARAM id="clairTremolo" value="0.08"/>
+  <PARAM id="clairTrim" value="1.0"/>
+  <PARAM id="clairVelocity" value="0.75"/>
+  <PARAM id="waveguideModel" value="2.0"/>
+  <PARAM id="waveguideOn" value="1.0"/>
+</Vane>
