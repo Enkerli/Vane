@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "Synth/ClairPack.h"
+#include "Synth/MenageriePack.h"
 #include "VaneIdentity.h"
 #include "SuiteLibraryCloud.h"
 #include <chrono>
@@ -27,11 +28,13 @@
  #define VANE_VOICE_INPUT_SET juce::AudioChannelSet::mono()
 #endif
 
-// The reed-model packs every build has, after any a build adds (ReedModelPack.h packs()): Clair, the suite's EP.
+// The reed-model packs every build has, after any a build adds (ReedModelPack.h packs()): Clair, the suite's EP,
+// and Menagerie, the suite's other engines.
 std::vector<vane::reedpack::Registration> vane::reedpack::builtIns()
 {
     std::vector<Registration> r;
     r.push_back (vane::clairpack::registration());
+    r.push_back (vane::menageriepack::registration());
     return r;
 }
 
