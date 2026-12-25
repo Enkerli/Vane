@@ -178,8 +178,16 @@ wavetable, transients) on launch.
 
 ## Licence
 
-[The Unlicense](LICENSE) — public domain. Bundled factory samples/wavetables are
-CC0 (provenance in `Assets/transients/SOURCES.md`).
+Vane's own code, Cushion's and WindCore's are public domain: [the Unlicense](LICENSE).
+The bundled factory samples and wavetables are CC0 (provenance in
+`Assets/transients/SOURCES.md`).
+The plugins and apps built from it also contain JUCE 9, which the suite
+uses under the AGPLv3 (so each such build as a whole is AGPLv3, with its
+source public), and other people's code under its own licences (the CLAP and VST3 SDKs, and what JUCE bundles). The suite's
+installers carry their notices in a `LICENCES.txt`; the suite-wide overview,
+public-domain material included, is at <https://mtilt.ca/doc.html?p=licences>.
+Models added with `-DVANE_EXTRA_MODELS_DIR` (private builds) are not part of
+this repository, and nothing here licenses them.
 
 ## Suite handoff
 
