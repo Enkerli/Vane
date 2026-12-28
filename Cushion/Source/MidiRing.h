@@ -77,11 +77,14 @@ public:
         return true;
     }
 
-    struct Cut { std::vector<Event> events; std::vector<Frame> frames; };
+    // A chord another piece left in the suite library folder (Source/SuiteChords.hpp), placed in this memory's samples:
+    // for hosts that drop SysEx between plug-ins. The keeper adds them to a cut; the ring itself never holds them.
+    struct Shared { int64_t pos = 0; std::string symbol, next, from; int pcs = -1, root = -1; };
+    struct Cut { std::vector<Event> events; std::vector<Frame> frames; std::vector<Shared> shared; };
     // Any thread but the audio thread: what was heard in samples [start, end), oldest first.
     void cut (int64_t start, int64_t end, Cut& out) const
     {
-        out.events.clear(); out.frames.clear();
+        out.events.clear(); out.frames.clear(); out.shared.clear();
         if (events.empty()) return;
         {
             const int64_t n = eventCount.load (std::memory_order_acquire);

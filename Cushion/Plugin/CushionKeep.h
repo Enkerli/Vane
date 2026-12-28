@@ -50,6 +50,8 @@
 #include <juce_events/juce_events.h>
 
 #include <functional>
+#include <map>
+#include <deque>
 #include <memory>
 #include <set>
 #include <thread>
@@ -84,7 +86,7 @@ public:
         bool theirNotes = false, haveChords = false;
         midi::alreadyIn (c.take, follows, theirNotes, haveChords);
         if (theirNotes) m.events.clear();
-        const auto chords = haveChords ? std::vector<midi::Chord>() : midi::chordsIn (m, cut.start, rate);
+        const auto chords = haveChords ? std::vector<midi::Chord>() : midi::chordsFor (m, cut.start, rate);
         if (haveChords) m.frames.clear();
         const auto held = midi::whatIsIn (m);
         const bool sound = ! silent (cut.dry) || ! silent (cut.wet);
@@ -176,8 +178,12 @@ public:
             const int64_t now = ring.written();
             midiRing.cut (now - (int64_t) (TakeRing::kSeconds * ring.rate()), now, heard);
             const auto msgs = SuiteFrames::messages (heard.frames).size();
+            size_t shared = 0;
+            for (const auto& x : sharedChords) shared += x.pos >= now - (int64_t) (TakeRing::kSeconds * ring.rate()) ? 1 : 0;
             return setStatus ("Keep: no notes or sound in the last two minutes"
-                              + (msgs > 0 ? " (" + juce::String ((int) msgs) + " suite messages, such as chords, did arrive)." : juce::String (", and no suite messages either.")));
+                              + (msgs > 0 ? " (" + juce::String ((int) msgs) + " suite messages, such as chords, did arrive)."
+                                 : shared > 0 ? " (" + juce::String ((int) shared) + " chords did arrive through the suite folder)."
+                                 : juce::String (", and no suite messages either.")));
         }
         const bool known = ring.timeAt (start, startNs) && ring.timeAt (end, endNs);
         own = std::make_unique<Own>();
@@ -203,7 +209,7 @@ public:
         auto dir = root.getNonexistentChildFile (when.formatted ("%Y-%m-%d %H-%M-%S") + " " + juce::File::createLegalFileName (name).substring (0, 60), "", false);
         if (! dir.createDirectory()) return error ("could not create " + dir.getFullPathName());
         const auto stem = dir.getFileName();
-        const auto chords = midi::chordsIn (m, cut.start, rate);
+        const auto chords = midi::chordsFor (m, cut.start, rate);
         const auto held = midi::whatIsIn (m);
         const double seconds = (double) cut.frames / rate;
 
@@ -336,8 +342,39 @@ private:
                 waiting.push_back ({ c, juce::Time::getMillisecondCounter() });
         for (auto it = waiting.begin(); it != waiting.end();)
             it = answer (*it) ? waiting.erase (it) : std::next (it);
+        pollSharedChords();
         keepOwn();
         closeDue();
+    }
+
+    // Chords other pieces leave in the suite library folder (Source/SuiteChords.hpp), for hosts that drop SysEx
+    // between plug-ins (Bitwig): each change, placed in this memory's samples, from a sender in Cushion's group or none.
+    std::deque<MidiRing::Shared> sharedChords;
+    std::map<std::string, int64_t> sharedSeen;   // sender's instance → the chord change last taken
+    void pollSharedChords()
+    {
+        const auto group = sound().group.toStdString();
+        const int64_t now = enkerli::steadyNanos();
+        for (const auto& c : enkerli::suitechords::recent (10.0))
+        {
+            if (! c.playing || ! enkerli::suitechords::groupsMatch (group, c.group)) continue;
+            auto& seen = sharedSeen[c.instance];
+            if (c.at <= seen) continue;
+            int64_t pos = 0;
+            if (! ring.positionAt (c.at, pos))
+            {
+                if (now - c.at < 2'000'000'000) continue;   // the memory hasn't reached it yet: look again
+                seen = c.at; continue;                      // before the memory: let it go
+            }
+            seen = c.at;
+            sharedChords.push_back ({ pos, c.symbol, c.next, c.from, c.pcs, c.root });
+            while (sharedChords.size() > 4096) sharedChords.pop_front();
+        }
+    }
+    void addShared (MidiRing::Cut& wide, int64_t from, int64_t to) const
+    {
+        for (const auto& x : sharedChords) if (x.pos >= from && x.pos < to) wide.shared.push_back (x);
+        std::stable_sort (wide.shared.begin(), wide.shared.end(), [] (const MidiRing::Shared& a, const MidiRing::Shared& b) { return a.pos < b.pos; });
     }
 
     // Keep at Cushion, once its tail is heard: cut, then write the take, its call, and wait for answers.
@@ -385,6 +422,7 @@ private:
             MidiRing::Cut wide;
             const int64_t midiEnd = own->end + (int64_t) (0.25 * rate);
             midiRing.cut (cut->start - (int64_t) (kChordReach * rate), midiEnd, wide);
+            addShared (wide, cut->start - (int64_t) (kChordReach * rate), midiEnd);
             *m = midi::toTake (wide, cut->start, midiEnd);
         }
         own->writing = true;
@@ -495,8 +533,9 @@ private:
         if (! ring.cut (start, tailEnd, *cut)) return true;
         auto m = std::make_shared<MidiRing::Cut>(), wide = std::make_shared<MidiRing::Cut>();
         midiRing.cut (cut->start - (int64_t) (kChordReach * rate), end, *wide);   // the take's stretch, not the tail
+        addShared (*wide, cut->start - (int64_t) (kChordReach * rate), end);
         *m = midi::toTake (*wide, cut->start, end);
-        if (silent (cut->dry) && silent (cut->wet) && m->events.empty() && m->frames.empty()) return true;   // Cushion heard nothing then
+        if (silent (cut->dry) && silent (cut->wet) && m->events.empty() && m->frames.empty()) return true;   // (chords alone are no part)   // Cushion heard nothing then
         const double takeSeconds = (double) (end - start) / rate;
         auto done = onAnswered;
         std::thread ([c, cut, m, rate, takeSeconds, s, done] {

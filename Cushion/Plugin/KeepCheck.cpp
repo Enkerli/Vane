@@ -11,6 +11,7 @@
 // a chords lane, unless the instrument it heard kept those notes already; and Keep at Cushion: the last phrase, as the
 // group's take, which another Cushion in the group answers, and its library item once the answers close.
 #include "CushionProcessor.h"
+#include "../../Source/SuiteChords.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -38,6 +39,10 @@ bool restAt (int blk) { return (blk / 7) % 3 == 0 || (blk / 23) % 4 == 1; }
 // blocks, Cmaj7 and F7 in turn, each naming the next, as GloriArp sends them
 CushionProcessor* midiTo = nullptr;
 bool midiOn = true;   // (Keep at Cushion: notes only in the phrase)
+// how the chords travel: the suite's SysEx (as above); held as notes on channel 16; or (a host that drops SysEx)
+// through the suite library folder, which the check writes as GloriArp's worker would
+enum class Route { sysex, channel16, folder };
+Route route = Route::sysex;
 juce::MidiBuffer midiFor (int64_t sample)
 {
     juce::MidiBuffer m;
@@ -45,7 +50,14 @@ juce::MidiBuffer midiFor (int64_t sample)
     const int64_t blk = sample / kBlock;
     if (blk % 20 == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60 + (int) (blk / 20) % 12, (juce::uint8) 100), 3);
     if (blk % 20 == 10) m.addEvent (juce::MidiMessage::noteOff (1, 60 + (int) (blk / 20) % 12), 3);
-    if (blk % 50 == 0)
+    if (blk % 50 == 0 && route == Route::channel16)
+    {
+        const bool c = (blk / 50) % 2 == 0;
+        static const int cmaj7[] { 48, 52, 55, 59 }, f7[] { 53, 57, 60, 63 };
+        for (int n : (c ? f7 : cmaj7)) m.addEvent (juce::MidiMessage::noteOff (16, n), 1);
+        for (int n : (c ? cmaj7 : f7)) m.addEvent (juce::MidiMessage::noteOn (16, n, (juce::uint8) 64), 2);
+    }
+    if (blk % 50 == 0 && route == Route::sysex)
     {
         const bool c = (blk / 50) % 2 == 0;
         const std::string json = std::string ("{\"protocol\":\"enkerli-suite\",\"v\":1,\"id\":\"check-chord\",\"from\":\"gloriarp\",\"to\":\"*\",")
@@ -392,6 +404,55 @@ int main()
         check (closed.getProperty ("libraryItem", "").toString().startsWith ("cushion-take-") && item.getProperty ("title", "").toString().startsWith ("Bridge, "),
                "its library item, titled Bridge (" + item.getProperty ("title", "none").toString() + ")");
     }
+    // ── Chords around a host that drops SysEx: held on channel 16, or through the suite library folder ──
+    for (const Route r : { Route::channel16, Route::folder })
+    {
+        route = r;
+        // past the look-back for the chord in force (30 s), so the earlier scenarios' SysEx chords are out of reach
+        midiOn = false;
+        for (int i = 0; i < 3200; ++i) play (ps, sample, true);
+        const juce::String title = r == Route::channel16 ? "Sixteen" : "Folder";
+        auto* ka = a.keepAnswerForChecks();
+        juce::var kept, closed;
+        ka->onKept = [&] (const juce::var& v) { if (v.hasProperty ("closed")) closed = v; else kept = v; };
+        auto at = std::chrono::steady_clock::now();
+        const int64_t base = sample / kBlock;   // the phrase's first block: a whole number of 50s on, so the chords fall in it
+        const int64_t first = ((base + 49) / 50) * 50 + 250;
+        for (int64_t blk = base; blk < base + 2000 && ! closed.isObject(); ++blk)
+        {
+            const int64_t g = sample / kBlock;
+            midiOn = g >= first && g < first + 80;
+            const int64_t now = play (ps, sample, ! midiOn);
+            if (r == Route::folder && midiOn && g % 50 == 0)
+            {
+                // GloriArp's worker leaving the chord now (no SysEx reaches Cushion in this host)
+                enkerli::suitechords::Chord c;
+                const bool maj = (g / 50) % 2 == 0;
+                c.from = "gloriarp"; c.instance = "check-sender"; c.symbol = maj ? "Cmaj7" : "F7"; c.next = maj ? "F7" : "Cmaj7";
+                c.pcs = maj ? 2193 : 553; c.root = maj ? 0 : 5; c.at = now; c.playing = true;
+                std::string why;
+                check (enkerli::suitechords::write (c, why), "the sender's chord file is written (" + juce::String (why) + ")");
+            }
+            if (g % 5 == 0) ka->lookNow();
+            if (g == first + 110) a.keepNow (title);
+            if (g > first + 110 && g % 10 == 0) b.keepAnswerForChecks()->lookNow();
+            at += std::chrono::milliseconds (10);
+            std::this_thread::sleep_until (at);
+        }
+        const juce::File dir (kept.getProperty ("path", "").toString());
+        const auto chords = juce::JSON::parse (dir.getChildFile ("state/cushion/chords.json"));
+        juce::StringArray names, froms;
+        if (const auto* l = chords.getProperty ("chords", {}).getArray())
+            for (const auto& c : *l) { names.add (c.getProperty ("symbol", "").toString()); froms.add (c.getProperty ("from", "").toString()); }
+        const bool expectFrom = r == Route::channel16 ? froms.size() == 2 && froms[0] == "channel 16" : froms.size() == 2 && froms[0] == "gloriarp";
+        check (names.joinIntoString (" ") == ((first / 50) % 2 == 0 ? "Cmaj7 F7" : "F7 Cmaj7") && expectFrom,
+               title + ": the take's chords (" + names.joinIntoString (" ") + ", from " + froms.joinIntoString (", ") + ")");
+        bool hasChordLane = false;
+        if (const auto* l = kept.getProperty ("lanes", {}).getArray())
+            for (const auto& v : *l) hasChordLane = hasChordLane || v.getProperty ("kind", "") == "chords";
+        check (hasChordLane, title + ": a chords lane in the take");
+    }
+    route = Route::sysex;
     midiTo = nullptr; midiOn = true;
 
     for (auto* p : ps) p->releaseResources();

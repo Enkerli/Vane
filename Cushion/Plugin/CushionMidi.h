@@ -9,8 +9,13 @@
 //
 // Beside it, state/<stem>/chords.json lists each chord with its time in seconds from the take's start, and what the
 // message said of it: symbol, pitch classes (pcs, leftmost = LSB), root, notes, the next chord, and who sent it.
+//
+// Where the chords come from, the first that has any (chordsFor): the suite's SysEx; else chords held as notes on
+// channel 16 (GloriArp's "Chords as notes on 16", Progression Studio's chord-channel layout); else the chords the
+// senders left in the suite library folder (Source/SuiteChords.hpp), for hosts that drop SysEx between plug-ins.
 // Not for the audio thread.
 #include "MidiRing.h"
+#include "../../Source/SuiteChords.hpp"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
@@ -53,6 +58,71 @@ inline std::vector<Chord> chordsIn (const MidiRing::Cut& cut, int64_t start, dou
     return out;
 }
 
+/** Chords held as notes on channel 16 in `cut`: at each note-on there, the notes then held (three or more), named. */
+inline std::vector<Chord> chordsHeld (const MidiRing::Cut& cut, int64_t start, double rate)
+{
+    std::vector<Chord> out;
+    bool held[128] {};
+    size_t i = 0;
+    const auto& ev = cut.events;
+    while (i < ev.size())
+    {
+        // the messages at one moment (one block's worth of slack: a chord's notes arrive together)
+        const int64_t at = ev[i].pos;
+        bool started = false;
+        for (; i < ev.size() && ev[i].pos - at <= 64; ++i)
+        {
+            const auto& e = ev[i];
+            if (e.size < 3 || (e.bytes[0] & 0x0F) != 15) continue;
+            const int st = e.bytes[0] & 0xF0, n = e.bytes[1] & 0x7F;
+            if (st == 0x90 && e.bytes[2] > 0) { held[n] = true; started = true; }
+            else if (st == 0x80 || st == 0x90) held[n] = false;
+        }
+        if (! started) continue;
+        int pcs = 0, count = 0, bass = -1;
+        for (int n = 0; n < 128; ++n)
+            if (held[n]) { pcs |= 1 << (n % 12); ++count; if (bass < 0) bass = n % 12; }
+        if (count < 3) continue;
+        Chord c;
+        c.at = juce::jmax (0.0, (double) (at - start) / rate);
+        c.pcs = pcs; c.root = bass;
+        c.symbol = juce::String (enkerli::suitechords::nameOf (pcs, bass));
+        c.from = "channel 16";
+        for (int n = 0; n < 128; ++n) if (held[n]) c.notes.add (n);
+        if (! out.empty() && out.back().pcs == c.pcs) continue;
+        out.push_back (c);
+    }
+    return out;
+}
+
+/** The chords other pieces left in the suite library folder, as the keeper placed them in `cut`. */
+inline std::vector<Chord> chordsShared (const MidiRing::Cut& cut, int64_t start, double rate)
+{
+    std::vector<Chord> out;
+    for (const auto& x : cut.shared)
+    {
+        Chord c;
+        c.at = juce::jmax (0.0, (double) (x.pos - start) / rate);
+        c.symbol = juce::String::fromUTF8 (x.symbol.c_str());
+        c.next = juce::String::fromUTF8 (x.next.c_str());
+        c.from = juce::String::fromUTF8 (x.from.c_str());
+        c.pcs = x.pcs; c.root = x.root;
+        if (c.symbol.isEmpty() && c.pcs < 0) continue;
+        if (! out.empty() && out.back().symbol == c.symbol && out.back().pcs == c.pcs) continue;
+        out.push_back (c);
+    }
+    return out;
+}
+
+/** The take's chords: from the suite's SysEx; else held on channel 16; else from the suite library folder. */
+inline std::vector<Chord> chordsFor (const MidiRing::Cut& cut, int64_t start, double rate)
+{
+    auto c = chordsIn (cut, start, rate);
+    if (c.empty()) c = chordsHeld (cut, start, rate);
+    if (c.empty()) c = chordsShared (cut, start, rate);
+    return c;
+}
+
 /** A cut that reaches back before the take (`lead` samples) brought down to the take's stretch [start, end): its
  *  messages inside it; the chord in force as it starts (the last chord message before it, whose frames move to the
  *  start); and a note-off at the end for each note still held, so no note in the file hangs. */
@@ -73,7 +143,29 @@ inline MidiRing::Cut toTake (const MidiRing::Cut& wide, int64_t start, int64_t e
             out.frames.push_back ({ start, f.bytes });
     }
     std::stable_sort (out.frames.begin(), out.frames.end(), [] (const MidiRing::Frame& a, const MidiRing::Frame& b) { return a.pos < b.pos; });
+    // the chords from the library folder: the one in force at the start (moved to it), then those inside
+    const MidiRing::Shared* inForce = nullptr;
+    for (const auto& x : wide.shared) if (x.pos < start) inForce = &x;
+    if (inForce != nullptr) { auto x = *inForce; x.pos = start; out.shared.push_back (x); }
+    for (const auto& x : wide.shared) if (x.pos >= start && x.pos < end) out.shared.push_back (x);
+    // the chord held on channel 16 as the take starts: its notes again at the start, so the take names it
     bool held[16][128] {};
+    {
+        bool on16[128] {};
+        for (const auto& e : wide.events)
+        {
+            if (e.pos >= start) break;
+            if (e.size < 3 || (e.bytes[0] & 0x0F) != 15) continue;
+            const int st = e.bytes[0] & 0xF0;
+            if (st == 0x90 && e.bytes[2] > 0) on16[e.bytes[1] & 0x7F] = true;
+            else if (st == 0x80 || st == 0x90) on16[e.bytes[1] & 0x7F] = false;
+        }
+        int count = 0;
+        for (bool b : on16) count += b ? 1 : 0;
+        if (count >= 3)
+            for (int n = 0; n < 128; ++n)
+                if (on16[n]) { MidiRing::Event e; e.pos = start; e.size = 3; e.bytes[0] = 0x9F; e.bytes[1] = (uint8_t) n; e.bytes[2] = 64; out.events.push_back (e); held[15][n] = true; }
+    }
     for (const auto& e : wide.events)
     {
         if (e.pos < start || e.pos >= end) continue;
