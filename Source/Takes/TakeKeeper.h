@@ -495,7 +495,7 @@ public:
         keepanswer::writeWav (dir.getChildFile (wavName), t.audio, t.frames, t.sr);
         const auto sounds = writeSounds (dir, t, stateDir + "take.vanepreset", stateDir + "sounds/");
 
-        const int64_t answerBy = t.clockKnown ? t.endNs + (int64_t) 20'000'000'000 : 0;   // members have 20 s after the end
+        const int64_t answerBy = t.clockKnown ? keepcall::answerByFrom (t.endNs, enkerli::steadyNanos()) : 0;   // members have 20 s after the end, or after now
         auto* g = new juce::DynamicObject();
         g->setProperty ("id", keepcall::groupSlug (group));
         g->setProperty ("name", group);
