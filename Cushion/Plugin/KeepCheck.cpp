@@ -7,6 +7,9 @@
 // Cushion answers the same call beside the first. A call for a time before Cushion's memory is left alone.
 // Then the groups and what Cushion heard (LIBRARY_SPEC §8.5): a group's call gets the sound of the Cushion in that
 // group only; a call with no group whose take has its own sound gets Cushion's sound only when Cushion heard it.
+// Then MIDI (2026-12-28): the notes and the suite's chord SysEx sent to Cushion go into its answer, as a MIDI file and
+// a chords lane, unless the instrument it heard kept those notes already; and Keep at Cushion: the last phrase, as the
+// group's take, which another Cushion in the group answers, and its library item once the answers close.
 #include "CushionProcessor.h"
 
 #include <chrono>
@@ -31,6 +34,29 @@ float toneAt (int64_t sample) { return 0.5f * (float) std::sin (2.0 * juce::Math
 // a rhythm of notes: which blocks sound in the later checks
 bool restAt (int blk) { return (blk / 7) % 3 == 0 || (blk / 23) % 4 == 1; }
 
+// MIDI for the first Cushion (when on): a note every 20 blocks (held 10), and the suite's chord message every 50
+// blocks, Cmaj7 and F7 in turn, each naming the next, as GloriArp sends them
+CushionProcessor* midiTo = nullptr;
+bool midiOn = true;   // (Keep at Cushion: notes only in the phrase)
+juce::MidiBuffer midiFor (int64_t sample)
+{
+    juce::MidiBuffer m;
+    if (! midiOn) return m;
+    const int64_t blk = sample / kBlock;
+    if (blk % 20 == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60 + (int) (blk / 20) % 12, (juce::uint8) 100), 3);
+    if (blk % 20 == 10) m.addEvent (juce::MidiMessage::noteOff (1, 60 + (int) (blk / 20) % 12), 3);
+    if (blk % 50 == 0)
+    {
+        const bool c = (blk / 50) % 2 == 0;
+        const std::string json = std::string ("{\"protocol\":\"enkerli-suite\",\"v\":1,\"id\":\"check-chord\",\"from\":\"gloriarp\",\"to\":\"*\",")
+                               + "\"sentAt\":\"2026-12-28T00:00:00Z\",\"type\":\"chord\",\"body\":{\"symbol\":\"" + (c ? "Cmaj7" : "F7")
+                               + "\",\"pcs\":" + (c ? "2193" : "553") + ",\"next\":\"" + (c ? "F7" : "Cmaj7") + "\"}}";
+        for (const auto& f : cushion::SuiteFrames::encode (json, (int) (blk % 1000), 64))
+            m.addEvent (f.data(), (int) f.size(), 0);
+    }
+    return m;
+}
+
 // one block of a 220 Hz tone (silence when quiet) through both Cushions; returns the clock at the block's start
 int64_t play (std::vector<CushionProcessor*>& ps, int64_t& sample, bool quiet)
 {
@@ -38,7 +64,7 @@ int64_t play (std::vector<CushionProcessor*>& ps, int64_t& sample, bool quiet)
     for (auto* p : ps)
     {
         juce::AudioBuffer<float> b (2, kBlock);
-        juce::MidiBuffer m;
+        juce::MidiBuffer m = p == midiTo ? midiFor (sample) : juce::MidiBuffer();
         for (int i = 0; i < kBlock; ++i)
         {
             const float v = quiet ? 0.0f : toneAt (sample + i);
@@ -71,6 +97,11 @@ int main()
     _putenv_s ("ENKERLI_LIBRARY_DIR", lib.getFullPathName().toRawUTF8());
    #else
     setenv ("ENKERLI_LIBRARY_DIR", lib.getFullPathName().toRawUTF8(), 1);
+   #endif
+   #if JUCE_WINDOWS
+    _putenv_s ("ENKERLI_TAKES_DIR", root.getChildFile ("Takes").getFullPathName().toRawUTF8());
+   #else
+    setenv ("ENKERLI_TAKES_DIR", root.getChildFile ("Takes").getFullPathName().toRawUTF8(), 1);
    #endif
 
     CushionProcessor a, b;
@@ -227,6 +258,141 @@ int main()
                "the same playing: both answer, and say they follow the Alto (follows: "
                + j.getProperty ("member", {}).getProperty ("follows", "nothing").toString() + ")");
     }
+
+    // ── MIDI: notes and chords in an answer ──
+    midiTo = &a;
+    {
+        a.setGroup ("Keys"); b.setGroup ({});
+        const auto t = newTake ("2026-12-28 10-00-00 Keys", "{\"format\":\"mtilt-take\",\"formatVersion\":1,\"piece\":\"check\",\"when\":\"2026-12-28T15:00:00Z\",\"seconds\":1,\"lanes\":[]}");
+        vane::keepcall::Extra x; x.group = "Keys"; x.invite = "members";
+        round (t, x, [&] { return t.getChildFile ("lanes/cushion.json").existsAsFile(); });
+        const auto j = juce::JSON::parse (t.getChildFile ("lanes/cushion.json"));
+        juce::StringArray kinds;
+        if (const auto* l = j.getProperty ("lanes", {}).getArray()) for (const auto& v : *l) kinds.add (v.getProperty ("kind", "").toString());
+        check (kinds.contains ("notes") && kinds.contains ("chords") && kinds.contains ("audio"),
+               "the answer holds its sound, the notes it was sent, and a chords lane (" + kinds.joinIntoString (",") + ")");
+        const auto midName = j.getProperty ("files", {}).getProperty ("midi", "").toString();
+        check (midName == t.getFileName() + " cushion.mid", "its MIDI file is named after the take (" + midName + ")");
+        juce::MidiFile mf;
+        juce::FileInputStream in (t.getChildFile (midName));
+        const bool read = in.openedOk() && mf.readFrom (in);
+        check (read && mf.getNumTracks() == 3, "the MIDI file reads, with three tracks (" + juce::String (mf.getNumTracks()) + ")");
+        if (read && mf.getNumTracks() == 3)
+        {
+            int notes = 0, sysex = 0;
+            for (const auto* e : *mf.getTrack (1)) { if (e->message.isNoteOn()) ++notes; if (e->message.isSysEx()) ++sysex; }
+            juce::StringArray marks;
+            double firstMark = -1;
+            for (const auto* e : *mf.getTrack (2))
+                if (e->message.isTextMetaEvent()) { if (firstMark < 0) firstMark = e->message.getTimeStamp(); marks.add (e->message.getTextFromTextMetaEvent()); }
+            bool alternate = marks.size() >= 2;
+            for (int i = 1; i < marks.size(); ++i) alternate = alternate && marks[i] != marks[i - 1] && (marks[i] == "Cmaj7" || marks[i] == "F7");
+            check (notes == 5, "track 1 holds the five notes played in the stretch (" + juce::String (notes) + ")");
+            check (sysex >= 2, "and the suite's SysEx, whole (" + juce::String (sysex) + " frames)");
+            check (alternate && marks.size() <= 3 && firstMark == 0.0,
+                   "track 2 marks the chord in force at the start, then each change (" + marks.joinIntoString (",") + ")");
+        }
+        const auto chords = juce::JSON::parse (t.getChildFile ("state/cushion/chords.json"));
+        const auto* list = chords.getProperty ("chords", {}).getArray();
+        bool fine = list != nullptr && list->size() >= 2 && (double) (*list)[0].getProperty ("at", -1.0) == 0.0;
+        if (fine)
+            for (int i = 0; i < list->size(); ++i)
+                fine = fine && (*list)[i].getProperty ("from", "") == "gloriarp" && (int) (*list)[i].getProperty ("pcs", -1) > 0
+                            && (i == 0 || ((*list)[i - 1].getProperty ("next", "") == (*list)[i].getProperty ("symbol", "")
+                                           && std::abs ((double) (*list)[i].getProperty ("at", 0.0) - (double) (*list)[i - 1].getProperty ("at", 0.0) - (i == 1 ? 0.0 : 0.5)) < (i == 1 ? 0.5 : 0.02)));
+        check (fine, "chords.json: each chord with its time (half a second apart), the next one, and who sent it ("
+                     + (list != nullptr ? juce::JSON::toString (chords, true) : juce::String ("none")) + ")");
+        const auto j2 = juce::JSON::parse (t.getChildFile ("lanes/cushion-2.json"));
+        check (j2.isObject() && ! j2.hasProperty ("files"), "the Cushion with no group answers too, with its sound alone: no MIDI reached it");
+    }
+    {
+        // the take's instrument kept its own notes, and the sound Cushion heard is that instrument's: no notes again
+        a.setGroup ({}); b.setGroup ("Elsewhere");
+        const auto t = newTake ("2026-12-28 10-01-00 Alto", "{\"format\":\"mtilt-take\",\"formatVersion\":1,\"piece\":\"frankensax\",\"when\":\"2026-12-28T15:01:00Z\",\"seconds\":1,"
+                                   "\"lanes\":[{\"id\":\"fs-notes\",\"kind\":\"notes\",\"name\":\"Alto\",\"track\":1},"
+                                   "{\"id\":\"fs-out\",\"kind\":\"audio\",\"role\":\"main\",\"name\":\"Alto (sound)\",\"file\":\"main.wav\"}]}");
+        round (t, {}, [&] { return t.getChildFile ("lanes/cushion.json").existsAsFile(); }, [&] (int64_t first)
+        {
+            std::vector<int16_t> v ((size_t) 100 * kBlock * 2, 0);
+            for (int i = 0; i < 100 * kBlock; ++i)
+            {
+                const auto x = (int16_t) (restAt (50 + i / kBlock) ? 0 : std::lround (toneAt (first + i) * 32767.0f));
+                v[(size_t) i * 2] = v[(size_t) i * 2 + 1] = x;
+            }
+            vane::keepanswer::writeWav (t.getChildFile ("main.wav"), v, 100 * kBlock, kRate);
+        });
+        const auto j = juce::JSON::parse (t.getChildFile ("lanes/cushion.json"));
+        juce::StringArray kinds;
+        if (const auto* l = j.getProperty ("lanes", {}).getArray()) for (const auto& v : *l) kinds.add (v.getProperty ("kind", "").toString());
+        check (j.getProperty ("member", {}).getProperty ("follows", "") == "Alto" && ! kinds.contains ("notes") && kinds.contains ("chords"),
+               "behind an instrument that keeps its notes: Cushion adds the chords, not the notes again (" + kinds.joinIntoString (",") + ")");
+    }
+    // ── Keep at Cushion: the group's take ──
+    {
+        a.setGroup ("Keys"); b.setGroup ("keys");
+        auto* ka = a.keepAnswerForChecks();
+        ka->answerWindowSeconds = 3;
+        juce::var kept, closed;
+        ka->onKept = [&] (const juce::var& v) { if (v.hasProperty ("closed")) closed = v; else kept = v; };
+        auto at = std::chrono::steady_clock::now();
+        juce::String said;
+        for (int blk = 0; blk < 1500 && ! closed.isObject(); ++blk)
+        {
+            // 2.5 s of quiet, then a 1 s phrase (tone and notes), then quiet; Keep at 3.8 s
+            midiOn = blk >= 250 && blk < 350;
+            play (ps, sample, blk < 250 || blk >= 350 || restAt (blk));
+            if (blk == 380) said = a.keepNow();
+            if (blk > 380 && blk % 10 == 0) { ka->lookNow(); b.keepAnswerForChecks()->lookNow(); }
+            at += std::chrono::milliseconds (10);
+            std::this_thread::sleep_until (at);
+        }
+        check (said.startsWith ("Keeping the last 1."), "Keep says what it keeps (" + said + ")");
+        const juce::File dir (kept.getProperty ("path", "").toString());
+        check (dir.isDirectory() && dir.getParentDirectory() == root.getChildFile ("Takes/Groups") && dir.getFileName().endsWith (" Keys"),
+               "the group's take is in Takes/Groups, named after the group (" + dir.getFileName() + ")");
+        const auto m = juce::JSON::parse (dir.getChildFile (dir.getFileName() + ".json"));
+        juce::StringArray kinds;
+        if (const auto* l = m.getProperty ("lanes", {}).getArray()) for (const auto& v : *l) kinds.add (v.getProperty ("kind", "").toString() + "/" + v.getProperty ("role", "").toString());
+        check (m.getProperty ("piece", "") == "cushion" && m.getProperty ("group", {}).getProperty ("call", "").toString().isNotEmpty(),
+               "its manifest: piece cushion, the group, and the call it left");
+        check (kinds.contains ("audio/main") && kinds.contains ("audio/wet") && kinds.contains ("notes/") && kinds.contains ("chords/"),
+               "its lanes: the sound that came in (main), the room, the notes and the chords (" + kinds.joinIntoString (",") + ")");
+        check (std::abs ((double) m.getProperty ("seconds", 0.0) - 1.0) < 0.15, "the take is the phrase played (" + m.getProperty ("seconds", 0).toString() + " s)");
+        const auto other = juce::JSON::parse (dir.getChildFile ("lanes/cushion.json"));
+        check (other.getProperty ("member", {}).getProperty ("group", "") == "keys" && other.getProperty ("member", {}).getProperty ("follows", "") == "Cushion",
+               "the other Cushion in the group answers, and heard the same sound (follows: " + other.getProperty ("member", {}).getProperty ("follows", "nothing").toString() + ")");
+        check (! dir.getChildFile ("lanes/cushion-2.json").existsAsFile(), "the Cushion that kept it doesn't answer its own call");
+        check (closed.getProperty ("libraryItem", "").toString().startsWith ("group-take-")
+               && lib.getChildFile ("items").getChildFile (closed.getProperty ("libraryItem", "").toString()).existsAsFile(),
+               "once the answers close, the take's library item (" + closed.getProperty ("libraryItem", closed.getProperty ("libraryError", "none")).toString() + ")");
+        const auto item = juce::JSON::parse (lib.getChildFile ("items").getChildFile (closed.getProperty ("libraryItem", "").toString()));
+        check (item.getProperty ("facets", {}).getProperty ("members", "") == "cushion,cushion", "the item names its members (" + item.getProperty ("facets", {}).getProperty ("members", "").toString() + ")");
+        check (a.keepStatus().contains ("in the library"), "the panel's words say so (" + a.keepStatus() + ")");
+    }
+    // ── Keep at Cushion with no group: its own take ──
+    {
+        a.setGroup ({}); b.setGroup ({});
+        auto* ka = a.keepAnswerForChecks();
+        juce::var kept, closed;
+        ka->onKept = [&] (const juce::var& v) { if (v.hasProperty ("closed")) closed = v; else kept = v; };
+        auto at = std::chrono::steady_clock::now();
+        for (int blk = 0; blk < 1500 && ! closed.isObject(); ++blk)
+        {
+            midiOn = blk >= 250 && blk < 300;
+            play (ps, sample, blk < 250 || blk >= 300);
+            if (blk == 330) a.keepNow ("Bridge");
+            if (blk > 330 && blk % 10 == 0) { ka->lookNow(); b.keepAnswerForChecks()->lookNow(); }
+            at += std::chrono::milliseconds (10);
+            std::this_thread::sleep_until (at);
+        }
+        const juce::File dir (kept.getProperty ("path", "").toString());
+        check (dir.getParentDirectory() == root.getChildFile ("Takes/Cushion") && dir.getFileName().endsWith (" Bridge"),
+               "with no group, Takes/Cushion, under the title given (" + dir.getFileName() + ")");
+        const auto item = juce::JSON::parse (lib.getChildFile ("items").getChildFile (closed.getProperty ("libraryItem", "").toString()));
+        check (closed.getProperty ("libraryItem", "").toString().startsWith ("cushion-take-") && item.getProperty ("title", "").toString().startsWith ("Bridge, "),
+               "its library item, titled Bridge (" + item.getProperty ("title", "none").toString() + ")");
+    }
+    midiTo = nullptr; midiOn = true;
 
     for (auto* p : ps) p->releaseResources();
     root.deleteRecursively();
