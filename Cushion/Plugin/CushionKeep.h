@@ -260,6 +260,9 @@ public:
         if (! chords.empty()) st->setProperty ("chords", "state/cushion/chords.json");
         o->setProperty ("state", juce::var (st));
         if (cut.lateSeconds > 0) o->setProperty ("lateSeconds", round3 (cut.lateSeconds));
+        // the sound runs on past the phrase by the room's tail (seconds is the phrase; the WAVs are longer by this)
+        if (! lanes.isEmpty() && lanes[0].getProperty ("kind", "") == "audio")
+            o->setProperty ("tailSeconds", round3 (juce::jmax (0.0, seconds + cut.lateSeconds - takeSeconds)));
         juce::var json (o);
         if (! dir.getChildFile (stem + ".json").replaceWithText (juce::JSON::toString (json))) return error ("could not write " + stem + ".json");
         auto copy = juce::JSON::parse (juce::JSON::toString (json));
