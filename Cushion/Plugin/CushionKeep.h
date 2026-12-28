@@ -169,7 +169,16 @@ public:
         if (! ring.ready()) return setStatus ("Keep: Cushion isn't running yet (start the transport or play into it).");
         if (own != nullptr) return setStatus ("Keep: still keeping the last one.");
         int64_t start = 0, end = 0, startNs = 0, endNs = 0;
-        if (! ring.lastPhrase (start, end)) return setStatus ("Keep: nothing heard in the last two minutes.");
+        if (! ring.lastPhrase (start, end))
+        {
+            // chords alone start no take, but say whether any reached Cushion (the suite's SysEx is easy to lose on the way)
+            MidiRing::Cut heard;
+            const int64_t now = ring.written();
+            midiRing.cut (now - (int64_t) (TakeRing::kSeconds * ring.rate()), now, heard);
+            const auto msgs = SuiteFrames::messages (heard.frames).size();
+            return setStatus ("Keep: no notes or sound in the last two minutes"
+                              + (msgs > 0 ? " (" + juce::String ((int) msgs) + " suite messages, such as chords, did arrive)." : juce::String (", and no suite messages either.")));
+        }
         const bool known = ring.timeAt (start, startNs) && ring.timeAt (end, endNs);
         own = std::make_unique<Own>();
         own->start = start; own->end = end; own->startNs = startNs; own->endNs = endNs; own->clockKnown = known;
