@@ -142,8 +142,15 @@ it, and an AU effect gets no MIDI: in Logic, Cushion keeps sound only. In Bitwig
 right after it on the track gets the sound but no notes, and Cushion before it gets notes but no sound. What works
 (tried 2026-12-28): Cushion inside an Instrument Layer with the instrument, where both reach it; the take is then
 named after the layer, so rename the layer to name your takes. With Frankensax or Vane, give the instrument and its
-Cushion the same Group instead: the instrument adds its own notes to Cushion's take. The suite's SysEx reaches it only
-where the host passes SysEx (CLAP in Bitwig does; VST3 can't carry it).
+Cushion the same Group instead: the instrument adds its own notes to Cushion's take.
+
+**Chords.** The suite's SysEx reaches Cushion only where the host passes SysEx between plug-ins, and Bitwig doesn't
+(checked 2026-12-28 with the suite's `tools/clap-chords-check`). So Cushion also takes the chords two other ways, the
+first it finds: chords held as notes on channel 16 (GloriArp's "Chords as notes on 16", Progression Studio's chord
+channel layout), and the chord that GloriArp and Progression Studio leave in the suite library folder
+(`<library>/chords/`, `Source/SuiteChords.hpp`), from a sender in Cushion's Group or with none. In Bitwig the folder
+needs nothing set up. Vane, Frankensax and Menagerie play channel 16, so keep the channel 16 setting off when one of
+them follows GloriArp.
 
 ## Build
 
