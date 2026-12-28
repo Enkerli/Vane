@@ -138,8 +138,11 @@ the group then have 20 seconds after the take's end to add their parts; the hint
 then Cushion writes the take's library item.
 
 **MIDI into Cushion, by format.** VST3, CLAP and LV2 take MIDI. The AU stays an effect (`aufx`) so Logic sessions keep
-it, and an AU effect gets no MIDI: in Logic, Cushion keeps sound only. In Bitwig, notes that reach the track reach
-Cushion after the instrument; if they don't, put a Note Receiver before Cushion. The suite's SysEx reaches it only
+it, and an AU effect gets no MIDI: in Logic, Cushion keeps sound only. In Bitwig, notes stop at the instrument, so Cushion
+right after it on the track gets the sound but no notes, and Cushion before it gets notes but no sound. What works
+(tried 2026-12-28): Cushion inside an Instrument Layer with the instrument, where both reach it; the take is then
+named after the layer, so rename the layer to name your takes. With Frankensax or Vane, give the instrument and its
+Cushion the same Group instead: the instrument adds its own notes to Cushion's take. The suite's SysEx reaches it only
 where the host passes SysEx (CLAP in Bitwig does; VST3 can't carry it).
 
 ## Build
