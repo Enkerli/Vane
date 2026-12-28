@@ -74,6 +74,14 @@ inline bool groupsMatch (const juce::String& mine, const juce::String& theirs)
     return a.isEmpty() || b.isEmpty() || a == b;
 }
 
+/** When a call's answers close (its answerBy): `seconds` after the take's end, or after `now` when the call is written
+ *  later than that, so members always get their time. A phrase kept a while after it ended (Keep pressed 30 s after the
+ *  playing stopped, then Cushion's tail) would otherwise leave a call that is closed before anyone reads it. */
+inline int64_t answerByFrom (int64_t endNs, int64_t nowNs, double seconds = 20.0)
+{
+    return juce::jmax (endNs, nowNs) + (int64_t) (seconds * 1.0e9);
+}
+
 /** Whether a call invites this kind of piece: effects are always invited; instruments only by "members". */
 inline bool invites (const Call& c, bool effect) { return effect || c.invite == "members"; }
 

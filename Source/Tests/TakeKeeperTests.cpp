@@ -235,6 +235,13 @@ public:
             for (const auto& c : vane::keepcall::recent()) if (c.id == got.getProperty ("keepCall", "").toString()) call = c;
             expect (call.groupId == "horns" && call.invite == "members" && call.answerBy > call.end && call.from == "caller-1" && call.title == "Bridge",
                     "the call names the group, invites members, says when it closes and who wrote it");
+            expect (call.answerBy > enkerli::steadyNanos() + (int64_t) 15'000'000'000, "and members still have their time when they read it");
+            {
+                const int64_t now = enkerli::steadyNanos(), end = now - (int64_t) 60'000'000'000;
+                expect (vane::keepcall::answerByFrom (end, now) == now + (int64_t) 20'000'000'000,
+                        "a phrase kept a minute after it ended: the answers close 20 s after the call, not before it");
+                expect (vane::keepcall::answerByFrom (now, now - 5, 20.0) == now + (int64_t) 20'000'000'000, "else 20 s after the end");
+            }
 
             vane::TakeKeeper::Member me; me.group = "horns"; me.label = "Tenor"; me.instance = "member-1"; me.soundName = "Tenor sound";
             juce::var part; bool answered = false;

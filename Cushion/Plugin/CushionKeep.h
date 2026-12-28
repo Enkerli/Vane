@@ -444,7 +444,7 @@ private:
                     x.group = s.group; x.title = o.title; x.from = id;
                     const bool grouped = vane::keepcall::groupSlug (s.group).isNotEmpty();
                     if (grouped) x.invite = "members";
-                    x.answerBy = o.endNs + (int64_t) window * 1'000'000'000;
+                    x.answerBy = vane::keepcall::answerByFrom (o.endNs, enkerli::steadyNanos(), (double) window);
                     if (s.bpm > 0) { x.bpm = s.bpm; x.meter = s.meter; }
                     juce::String why;
                     const auto call = vane::keepcall::write (dir, o.startNs, o.endNs, "cushion", why, x);
