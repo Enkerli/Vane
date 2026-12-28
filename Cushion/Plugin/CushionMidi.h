@@ -1,0 +1,191 @@
+#pragma once
+// What Cushion writes from its memory of MIDI (Source/MidiRing.h) into a take: one type-1 MIDI file and the lanes
+// it holds (LIBRARY_SPEC §8, §8.5), and the chords the suite's SysEx carried.
+//
+//   track 0  the tempo (the host's, else 120 bpm), its time signature, and a text naming who played
+//   track 1  the MIDI as it reached Cushion: notes, controllers, pressure, bend, and the suite's SysEx frames whole,
+//            so playing the file into the suite again sends its chords on as they came
+//   track 2  the chords as markers (meta 0x06), one at each change: the `chords` lane (only when there are any)
+//
+// Beside it, state/<stem>/chords.json lists each chord with its time in seconds from the take's start, and what the
+// message said of it: symbol, pitch classes (pcs, leftmost = LSB), root, notes, the next chord, and who sent it.
+// Not for the audio thread.
+#include "MidiRing.h"
+
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_core/juce_core.h>
+
+#include <vector>
+
+namespace cushion::midi
+{
+struct Chord
+{
+    double at = 0;                  // seconds after the take's start
+    juce::String symbol, next, from;
+    int pcs = -1, root = -1;
+    juce::Array<juce::var> notes;
+    juce::String name() const { return symbol.isNotEmpty() ? symbol : pcs >= 0 ? "pcs " + juce::String (pcs) : juce::String ("?"); }
+};
+
+/** The chords the suite's SysEx carried in `cut`, from sample `start` on, at `rate`: one at each change. */
+inline std::vector<Chord> chordsIn (const MidiRing::Cut& cut, int64_t start, double rate)
+{
+    std::vector<Chord> out;
+    for (const auto& m : SuiteFrames::messages (cut.frames))
+    {
+        const auto j = juce::JSON::parse (juce::String::fromUTF8 (m.json.data(), (int) m.json.size()));
+        if (j.getProperty ("type", "").toString() != "chord") continue;
+        const auto body = j.getProperty ("body", {});
+        Chord c;
+        c.at = juce::jmax (0.0, (double) (m.pos - start) / rate);
+        c.symbol = body.getProperty ("symbol", "").toString();
+        c.next = body.getProperty ("next", "").toString();
+        c.from = j.getProperty ("from", "").toString();
+        if (body.hasProperty ("pcs")) c.pcs = (int) body.getProperty ("pcs", -1);
+        if (body.hasProperty ("root")) c.root = (int) body.getProperty ("root", -1);
+        if (const auto* a = body.getProperty ("notes", {}).getArray()) c.notes = *a;
+        if (c.symbol.isEmpty() && c.pcs < 0) continue;
+        // a chord sent again (each time round a loop, or on start) is not a change
+        if (! out.empty() && out.back().symbol == c.symbol && out.back().pcs == c.pcs) continue;
+        out.push_back (c);
+    }
+    return out;
+}
+
+/** What a cut holds, lane by lane (a lane is listed only when it holds something). */
+struct Held { bool notes = false, breath = false, expression = false, pressure = false, slide = false; int noteCount = 0;
+              bool any() const { return notes || breath || expression || pressure || slide; } };
+inline Held whatIsIn (const MidiRing::Cut& cut)
+{
+    Held h;
+    for (const auto& e : cut.events)
+    {
+        const int st = e.bytes[0] & 0xF0;
+        if (st == 0x90 && e.size >= 3 && e.bytes[2] > 0) { h.notes = true; ++h.noteCount; }
+        else if (st == 0xB0 && e.size >= 3 && e.bytes[1] == 2)  h.breath = true;
+        else if (st == 0xB0 && e.size >= 3 && e.bytes[1] == 11) h.expression = true;
+        else if (st == 0xB0 && e.size >= 3 && e.bytes[1] == 74) h.slide = true;
+        else if (st == 0xD0 || st == 0xA0) h.pressure = true;
+    }
+    return h;
+}
+
+/** "4/4" → 4, 4 (0, 0 when it isn't a time signature). */
+inline void meterOf (const juce::String& m, int& num, int& den)
+{
+    num = m.upToFirstOccurrenceOf ("/", false, false).getIntValue();
+    den = m.fromFirstOccurrenceOf ("/", false, false).getIntValue();
+    if (num < 1 || num > 64 || den < 1 || den > 64 || (den & (den - 1)) != 0) num = den = 0;
+}
+
+/** The MIDI file (above): samples from `start` at `rate`, written at `bpm` (else 120). False when it can't be written. */
+inline bool writeFile (const juce::File& f, const MidiRing::Cut& cut, int64_t start, double rate, double bpm,
+                       const juce::String& meter, const juce::String& who, const std::vector<Chord>& chords)
+{
+    const int usPerQuarter = juce::roundToInt (60.0e6 / (bpm >= 20.0 && bpm <= 999.0 ? bpm : 120.0));
+    const double ticksPerSecond = 960.0 * 1.0e6 / usPerQuarter;
+    auto tick = [&] (int64_t pos) { return juce::jmax (0.0, (double) (pos - start) / rate * ticksPerSecond); };
+    juce::MidiMessageSequence meta, played, marks;
+    meta.addEvent (juce::MidiMessage::tempoMetaEvent (usPerQuarter), 0.0);
+    int num = 0, den = 0;
+    meterOf (meter, num, den);
+    if (num > 0) meta.addEvent (juce::MidiMessage::timeSignatureMetaEvent (num, den), 0.0);
+    meta.addEvent (juce::MidiMessage::textMetaEvent (1, who), 0.0);
+    for (const auto& e : cut.events) played.addEvent (juce::MidiMessage (e.bytes, e.size), tick (e.pos));
+    for (const auto& fr : cut.frames) played.addEvent (juce::MidiMessage (fr.bytes.data(), (int) fr.bytes.size()), tick (fr.pos));
+    played.sort();
+    played.updateMatchedPairs();
+    for (const auto& c : chords) marks.addEvent (juce::MidiMessage::textMetaEvent (6, c.name()), c.at * ticksPerSecond);
+    juce::MidiFile mf;
+    mf.setTicksPerQuarterNote (960);
+    mf.addTrack (meta);
+    mf.addTrack (played);
+    if (! chords.empty()) mf.addTrack (marks);
+    f.deleteFile();
+    juce::FileOutputStream fos (f);
+    return fos.openedOk() && mf.writeTo (fos, 1);
+}
+
+/** The lanes the file holds: notes and controllers in track 1, chords in track 2. */
+inline juce::Array<juce::var> lanesFor (const Held& h, bool chords, const juce::String& stem, const juce::String& name)
+{
+    juce::Array<juce::var> lanes;
+    auto lane = [&] (const juce::String& id, const juce::String& kind, const juce::String& n, int track, int cc)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("id", stem + "-" + id); o->setProperty ("kind", kind); o->setProperty ("name", n); o->setProperty ("track", track);
+        if (cc >= 0) o->setProperty ("cc", cc);
+        lanes.add (juce::var (o));
+    };
+    if (h.notes)      lane ("notes", "notes", name, 1, -1);
+    if (h.breath)     lane ("breath", "breath", name + " breath", 1, 2);
+    if (h.expression) lane ("expression", "expression", name + " expression", 1, 11);
+    if (h.slide)      lane ("slide", "slide", name + " slide", 1, 74);
+    if (h.pressure)   lane ("pressure", "pressure", name + " pressure", 1, -1);
+    if (chords)       lane ("chords", "chords", name + " chords", 2, -1);
+    return lanes;
+}
+
+/** state/<stem>/chords.json: the chords, each with what its message said. */
+inline juce::var chordsJson (const std::vector<Chord>& chords)
+{
+    juce::Array<juce::var> list;
+    for (const auto& c : chords)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("at", std::round (c.at * 1000.0) / 1000.0);
+        o->setProperty ("symbol", c.name());
+        if (c.pcs >= 0) o->setProperty ("pcs", c.pcs);
+        if (c.root >= 0) o->setProperty ("root", c.root);
+        if (! c.notes.isEmpty()) o->setProperty ("notes", c.notes);
+        if (c.next.isNotEmpty()) o->setProperty ("next", c.next);
+        if (c.from.isNotEmpty()) o->setProperty ("from", c.from);
+        list.add (juce::var (o));
+    }
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("format", "mtilt-take-chords");
+    o->setProperty ("formatVersion", 1);
+    o->setProperty ("chords", juce::var (list));
+    return juce::var (o);
+}
+
+/** Whether a take already holds notes from `who` (a member's label, or the piece or title that kept the take), so a
+ *  Cushion behind that instrument doesn't add the same notes again; and whether it holds any chords. */
+inline void alreadyIn (const juce::File& take, const juce::String& who, bool& notesFromWho, bool& chords)
+{
+    notesFromWho = chords = false;
+    auto manifest = take.getChildFile (take.getFileName() + ".json");
+    if (! manifest.existsAsFile()) manifest = take.getChildFile ("take.json");
+    const auto m = juce::JSON::parse (manifest);
+    auto scan = [&] (const juce::var& lanes, bool theirs)
+    {
+        if (const auto* a = lanes.getArray())
+            for (const auto& l : *a)
+            {
+                const auto kind = l.getProperty ("kind", "").toString();
+                if (kind == "chords") chords = true;
+                if (theirs && kind == "notes") notesFromWho = true;
+            }
+    };
+    if (m.isObject() && who.isNotEmpty())
+    {
+        // the manifest's player, as Source/Takes/KeepAnswer.h soundsIn() names it
+        const juce::String piece = m.getProperty ("piece", m.getProperty ("product", "")).toString();
+        bool theirs = who == piece || who == m.getProperty ("title", "").toString();
+        if (const auto* a = m.getProperty ("lanes", {}).getArray())
+            for (const auto& l : *a)
+                if (l.getProperty ("role", "") == "main"
+                    && l.getProperty ("name", "").toString().upToLastOccurrenceOf (" (sound)", false, false).trim() == who) theirs = true;
+        scan (m.getProperty ("lanes", {}), theirs);
+        // a vane-take: its MIDI is the take's own file, no lanes listed
+        if (theirs && ! m.hasProperty ("lanes") && (int) m.getProperty ("notes", 0) > 0) notesFromWho = true;
+    }
+    for (const auto& f : take.getChildFile ("lanes").findChildFiles (juce::File::findFiles, false, "*.json"))
+    {
+        const auto a = juce::JSON::parse (f);
+        const auto label = a.getProperty ("member", {}).getProperty ("label", a.getProperty ("piece", "")).toString();
+        scan (a.getProperty ("lanes", {}), who.isNotEmpty() && label == who);
+    }
+}
+} // namespace cushion::midi

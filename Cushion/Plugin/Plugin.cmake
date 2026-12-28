@@ -47,7 +47,7 @@ juce_add_plugin(Cushion
     PRODUCT_NAME                "Cushion"
     DESCRIPTION                 "A warm room reverb for wind and voice sections"
     IS_SYNTH                    FALSE
-    NEEDS_MIDI_INPUT            FALSE
+    NEEDS_MIDI_INPUT            TRUE    # kept for takes (CushionKeep.h); the AU stays an effect (aufx), so Logic gets no MIDI to it
     NEEDS_MIDI_OUTPUT           FALSE
     IS_MIDI_EFFECT              FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
