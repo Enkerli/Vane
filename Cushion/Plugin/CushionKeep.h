@@ -352,7 +352,11 @@ private:
                 const juce::File dir (json.getProperty ("path", "").toString());
                 const int64_t by = (juce::int64) json.getProperty ("answerByNs", (juce::int64) 0);
                 open.push_back ({ dir, by, json.getProperty ("title", "").toString() });
-                setStatus ("Kept \"" + dir.getFileName() + "\". " + (by > 0 ? "Waiting for the others' parts..." : "No one else can add to it (no shared clock)."));
+                bool sound = false;
+                if (const auto* l = json.getProperty ("lanes", {}).getArray())
+                    for (const auto& v : *l) sound = sound || v.getProperty ("kind", "") == "audio";
+                setStatus ("Kept \"" + dir.getFileName() + "\"" + (sound ? juce::String() : juce::String (" (MIDI only: no sound reached Cushion. Is it after the instrument?)"))
+                           + ". " + (by > 0 ? "Waiting for the others' parts..." : "No one else can add to it (no shared clock)."));
             }
         }
         if (own == nullptr || own->writing) return;
