@@ -158,7 +158,7 @@ inline bool decode (const std::vector<uint8_t>& f, Info& info)
 }
 
 /** The messages in `frames` (oldest first), each as its JSON text and the position of its last frame. */
-struct Message { int64_t pos = 0; std::string json; };
+struct Message { int64_t pos = 0; int msgId = 0; std::string json; };
 inline std::vector<Message> messages (const std::vector<MidiRing::Frame>& frames)
 {
     struct Pending { int total = 0; std::map<int, std::vector<uint8_t>> parts; };
@@ -172,7 +172,7 @@ inline std::vector<Message> messages (const std::vector<MidiRing::Frame>& frames
         if (p.total != info.total) { p = {}; p.total = info.total; }
         p.parts[info.index] = std::move (info.data);
         if ((int) p.parts.size() < p.total) continue;
-        Message m; m.pos = fr.pos;
+        Message m; m.pos = fr.pos; m.msgId = info.msgId;
         for (int i = 0; i < p.total; ++i) m.json.append (p.parts[i].begin(), p.parts[i].end());
         pending.erase (info.msgId);
         out.push_back (std::move (m));

@@ -53,6 +53,41 @@ inline std::vector<Chord> chordsIn (const MidiRing::Cut& cut, int64_t start, dou
     return out;
 }
 
+/** A cut that reaches back before the take (`lead` samples) brought down to the take's stretch [start, end): its
+ *  messages inside it; the chord in force as it starts (the last chord message before it, whose frames move to the
+ *  start); and a note-off at the end for each note still held, so no note in the file hangs. */
+inline MidiRing::Cut toTake (const MidiRing::Cut& wide, int64_t start, int64_t end)
+{
+    MidiRing::Cut out;
+    // the last chord message completed before the start: its frames, by their message id
+    int lastChord = -1;
+    std::vector<MidiRing::Frame> early;
+    for (const auto& f : wide.frames) if (f.pos < start) early.push_back (f);
+    for (const auto& m : SuiteFrames::messages (early))
+        if (m.json.find ("\"type\":\"chord\"") != std::string::npos) lastChord = m.msgId;
+    for (const auto& f : wide.frames)
+    {
+        SuiteFrames::Info info;
+        if (f.pos >= start && f.pos < end) out.frames.push_back (f);
+        else if (f.pos < start && lastChord >= 0 && SuiteFrames::decode (f.bytes, info) && info.msgId == lastChord)
+            out.frames.push_back ({ start, f.bytes });
+    }
+    std::stable_sort (out.frames.begin(), out.frames.end(), [] (const MidiRing::Frame& a, const MidiRing::Frame& b) { return a.pos < b.pos; });
+    bool held[16][128] {};
+    for (const auto& e : wide.events)
+    {
+        if (e.pos < start || e.pos >= end) continue;
+        out.events.push_back (e);
+        const int st = e.bytes[0] & 0xF0, ch = e.bytes[0] & 0x0F;
+        if (e.size >= 3 && st == 0x90 && e.bytes[2] > 0) held[ch][e.bytes[1] & 0x7F] = true;
+        else if (e.size >= 3 && (st == 0x80 || st == 0x90)) held[ch][e.bytes[1] & 0x7F] = false;
+    }
+    for (int ch = 0; ch < 16; ++ch)
+        for (int n = 0; n < 128; ++n)
+            if (held[ch][n]) { MidiRing::Event e; e.pos = end; e.size = 3; e.bytes[0] = (uint8_t) (0x80 | ch); e.bytes[1] = (uint8_t) n; out.events.push_back (e); }
+    return out;
+}
+
 /** What a cut holds, lane by lane (a lane is listed only when it holds something). */
 struct Held { bool notes = false, breath = false, expression = false, pressure = false, slide = false; int noteCount = 0;
               bool any() const { return notes || breath || expression || pressure || slide; } };

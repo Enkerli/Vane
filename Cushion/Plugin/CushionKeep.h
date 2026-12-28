@@ -311,6 +311,7 @@ public:
     juce::String instance() const { return instanceId; }
     juce::File groupsOverride, ownOverride;
     int answerWindowSeconds = 20;   // how long members may answer after the take's end
+    static constexpr double kChordReach = 30.0;   // how far back the chord in force as a take starts is looked for
 
 private:
     struct Waiting { vane::keepcall::Call call; juce::uint32 since = 0; };
@@ -363,7 +364,13 @@ private:
         auto cut = std::make_shared<TakeRing::Cut>();
         auto m = std::make_shared<MidiRing::Cut>();
         if (! ring.cut (own->start, tailEnd, *cut)) { own.reset(); setStatus ("Keep: the memory no longer reaches that far."); return; }
-        midiRing.cut (cut->start, cut->start + cut->frames, *m);
+        {
+            // the phrase's MIDI, from its first sound to its last (plus the block it ended in), and the chord in force
+            MidiRing::Cut wide;
+            const int64_t midiEnd = own->end + (int64_t) (0.25 * rate);
+            midiRing.cut (cut->start - (int64_t) (kChordReach * rate), midiEnd, wide);
+            *m = midi::toTake (wide, cut->start, midiEnd);
+        }
         own->writing = true;
         const auto o = *own;
         const double takeSeconds = (double) (o.end - o.start) / rate;
@@ -470,8 +477,9 @@ private:
         if (ring.written() < tailEnd && ! timeUp) return false;   // the room is still sounding: wait for its tail
         auto cut = std::make_shared<TakeRing::Cut>();
         if (! ring.cut (start, tailEnd, *cut)) return true;
-        auto m = std::make_shared<MidiRing::Cut>();
-        midiRing.cut (cut->start, cut->start + cut->frames, *m);
+        auto m = std::make_shared<MidiRing::Cut>(), wide = std::make_shared<MidiRing::Cut>();
+        midiRing.cut (cut->start - (int64_t) (kChordReach * rate), end, *wide);   // the take's stretch, not the tail
+        *m = midi::toTake (*wide, cut->start, end);
         if (silent (cut->dry) && silent (cut->wet) && m->events.empty() && m->frames.empty()) return true;   // Cushion heard nothing then
         const double takeSeconds = (double) (end - start) / rate;
         auto done = onAnswered;
