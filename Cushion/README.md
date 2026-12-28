@@ -118,6 +118,40 @@ glide, the reflections and the pre-delay crossfade to their new pattern, Size gl
 bends in pitch a little while it moves, as a tape would), and a new Room is a second network that takes the input
 over while the old one rings out. `cushion-tests` measures it (DESIGN.md, "Moving a knob").
 
+## Takes: Keep, and what Cushion adds to other pieces' takes
+
+Cushion remembers the last two minutes of what came in, what it played, and (since 2026-12-28) the MIDI it was sent.
+Nothing is kept on disk until someone presses Keep.
+
+**When another piece keeps a take** (Vane, Frankensax, another Cushion), Cushion adds its part beside that take's
+files: its wet and dry sound, and, when MIDI reached it, `<take> cushion.mid` with the notes, the controllers, and the
+chords a piece upstream sent as the suite's SysEx (GloriArp, Progression Studio). It leaves out notes the instrument it
+heard kept already, and chords the take has already. With a **Group** set (the field beside Keep), it adds to that
+group's takes and to takes with no group whose sound it heard.
+
+**Keep** (the button beside the Group field) keeps the last phrase Cushion heard: from the first sound or note after
+two seconds of quiet, to the last, with the room's tail. It is for a track whose instrument keeps no takes of its own
+(a hardware synth, Menagerie, Swoop), or Cushion on a group's bus. The take goes to `Takes/Groups/<date time> <group>/`
+with a Group set, else `Takes/Cushion/<date time> Cushion/`, inside the suite's takes folder (`~/Music/MTILT/Takes`
+on a Mac). Its lanes: the sound that came in (the take's main sound), the room, the notes and the chords. Members of
+the group then have 20 seconds after the take's end to add their parts; the hint bar names them as they come, and
+then Cushion writes the take's library item.
+
+**MIDI into Cushion, by format.** VST3, CLAP and LV2 take MIDI. The AU stays an effect (`aufx`) so Logic sessions keep
+it, and an AU effect gets no MIDI: in Logic, Cushion keeps sound only. In Bitwig, notes stop at the instrument, so Cushion
+right after it on the track gets the sound but no notes, and Cushion before it gets notes but no sound. What works
+(tried 2026-12-28): Cushion inside an Instrument Layer with the instrument, where both reach it; the take is then
+named after the layer, so rename the layer to name your takes. With Frankensax or Vane, give the instrument and its
+Cushion the same Group instead: the instrument adds its own notes to Cushion's take.
+
+**Chords.** The suite's SysEx reaches Cushion only where the host passes SysEx between plug-ins, and Bitwig doesn't
+(checked 2026-12-28 with the suite's `tools/clap-chords-check`). So Cushion also takes the chords two other ways, the
+first it finds: chords held as notes on channel 16 (GloriArp's "Chords as notes on 16", Progression Studio's chord
+channel layout), and the chord that GloriArp and Progression Studio leave in the suite library folder
+(`<library>/chords/`, `Source/SuiteChords.hpp`), from a sender in Cushion's Group or with none. In Bitwig the folder
+needs nothing set up. Vane, Frankensax and Menagerie play channel 16, so keep the channel 16 setting off when one of
+them follows GloriArp.
+
 ## Build
 
 The core (`Source/CushionReverb.h`) is one header with no dependencies. The tools and tests need only a C++17

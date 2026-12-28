@@ -708,6 +708,19 @@ CushionEditor::CushionEditor (CushionProcessor& p)
         "heard that take. Empty: no group."));
     groupBox.onTextChange = [this] { proc.setGroup (groupBox.getText()); };
     addAndMakeVisible (groupBox);
+
+    // KEEP: the last phrase Cushion heard (since a sound or note after two seconds of quiet), as a take of its own,
+    // with its room's tail and the MIDI it was sent; with a Group, the group's take, and its members add their parts.
+    keepButton.setButtonText ("Keep");
+    keepButton.getProperties().set ("hint", juce::String ("Keep: the last phrase Cushion heard, as a take: the sound "
+        "that came in, the room, and the MIDI and chords it was sent. With a Group, the whole group's take: each "
+        "member adds its part."));
+    keepButton.onClick = [this]
+    {
+        const auto t = proc.keepNow();
+        if (t.isNotEmpty()) { shownKeep = t; idleHint = t; hint.setText (t, juce::dontSendNotification); }
+    };
+    addAndMakeVisible (keepButton);
     {
         juce::PropertiesFile settings (settingsFile());
         theme = themeFrom (settings.getValue ("look", "system"));
@@ -743,6 +756,13 @@ void CushionEditor::timerCallback()
 {
     refreshDisplays();
     showPreset();
+    // what Keep is doing (the tail, the members' parts, the library): in the hint bar until the pointer asks for another
+    if (const auto k = proc.keepStatus(); k.isNotEmpty() && k != shownKeep)
+    {
+        shownKeep = k;
+        idleHint = k;
+        if (! isMouseOverOrDragging (true) || keepButton.isMouseOver()) hint.setText (k, juce::dontSendNotification);
+    }
 }
 
 void CushionEditor::showPreset()
@@ -1043,6 +1063,8 @@ void CushionEditor::resized()
     {
         auto row = area.removeFromBottom (px (44)).reduced (px (28), px (10));
         groupBox.setBounds (row.removeFromRight (px (170)));
+        row.removeFromRight (px (8));
+        keepButton.setBounds (row.removeFromRight (px (72)));
         row.removeFromRight (px (12));
         hint.setBounds (row);
     }

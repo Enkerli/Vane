@@ -93,7 +93,7 @@ CushionProcessor::CushionProcessor()
     conv.loadImpulseResponse (std::move (none), 48000.0, juce::dsp::Convolution::Stereo::yes,
                               juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
     startThread (juce::Thread::Priority::low);
-    keepAnswer = std::make_unique<cushion::KeepAnswer> (takeRing, [this] { return soundForTakes(); });
+    keepAnswer = std::make_unique<cushion::KeepAnswer> (takeRing, midiRing, [this] { return soundForTakes(); });
 }
 
 CushionProcessor::~CushionProcessor()
@@ -118,6 +118,8 @@ cushion::KeepAnswer::Sound CushionProcessor::soundForTakes()
     s.group = group();
     s.trackName = trackName;
     s.trackColour = trackColour;
+    s.bpm = hostBpm.load();
+    if (const int m = hostMeter.load(); m > 0) s.meter = juce::String (m / 100) + "/" + juce::String (m % 100);
     return s;
 }
 
@@ -441,7 +443,7 @@ void CushionProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     reverb.prepare (sampleRate);   // (allocates; builds the room)
     first = false;
     maxBlock = juce::jmax (1, samplesPerBlock);
-    if (! takeRing.ready() || takeRing.rate() != sampleRate) takeRing.prepare (sampleRate);   // (~46 MB at 48 kHz)
+    if (! takeRing.ready() || takeRing.rate() != sampleRate) { takeRing.prepare (sampleRate); midiRing.prepare(); }   // (~46 MB at 48 kHz, ~3 MB)
     scratch.setSize (1, maxBlock);
     liveWet.setSize (2, maxBlock);
     irWet.setSize (2, maxBlock);
@@ -471,13 +473,35 @@ double CushionProcessor::getTailLengthSeconds() const
     return 1.6 * (double) pDecay->load() + 0.25;   // to -60 dB at the slowest band (LOW up to 1.5x), plus the reflections
 }
 
-void CushionProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void CushionProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     const int ins = getTotalNumInputChannels(), outs = getTotalNumOutputChannels();
     for (int c = ins; c < outs; ++c) buffer.clear (c, 0, n);
-    takeRing.addDry (buffer.getReadPointer (0), ins >= 2 ? buffer.getReadPointer (1) : nullptr, n, enkerli::steadyNanos());   // for Keep
+
+    // for Keep (CushionKeep.h): the input, the MIDI that came with it, the host's tempo, and whether anything played
+    const int64_t at = takeRing.written();
+    takeRing.addDry (buffer.getReadPointer (0), ins >= 2 ? buffer.getReadPointer (1) : nullptr, n, enkerli::steadyNanos());
+    {
+        float peak = 0;
+        for (int c = 0; c < juce::jmin (ins, 2); ++c) peak = juce::jmax (peak, buffer.getMagnitude (c, 0, n));
+        int64_t firstNote = -1;
+        for (const auto meta : midi)
+        {
+            midiRing.add (at + meta.samplePosition, meta.data, (size_t) meta.numBytes);
+            if (firstNote < 0 && meta.numBytes == 3 && (meta.data[0] & 0xF0) == 0x90 && meta.data[2] > 0) firstNote = at + meta.samplePosition;
+        }
+        if (peak > 0.003f) takeRing.active (at, at + n);   // (-50 dB)
+        else if (firstNote >= 0) takeRing.active (firstNote, at + n);
+        if (auto* ph = getPlayHead())
+            if (const auto pos = ph->getPosition())
+            {
+                hostBpm.store (pos->getBpm().orFallback (0.0), std::memory_order_relaxed);
+                const auto ts = pos->getTimeSignature();
+                hostMeter.store (ts.hasValue() ? ts->numerator * 100 + ts->denominator : 0, std::memory_order_relaxed);
+            }
+    }
 
     const auto p = readParams();
     if (first || cushion::Reverb::differs (p, last)) { reverb.setParams (p); last = p; first = false; }

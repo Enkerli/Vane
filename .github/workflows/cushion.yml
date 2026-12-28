@@ -1,6 +1,6 @@
 # Cushion (the reverb in Cushion/): its core's tests, then the plugin (JUCE 9.0.7, fetched):
 # - Linux: VST3 and LV2, loaded as a host would load it (cushion-hostcheck), the panel drawn;
-# - macOS: AU and VST3 (Apple Silicon and Intel in one), checked by auval and the host check, and uploaded to try;
+# - macOS: AU, VST3 and CLAP (Apple Silicon and Intel in one), checked by auval and the host check, and uploaded to try;
 # - iPadOS: the AUv3 in its app, built unsigned (it proves the build; installing on an iPad needs Xcode and a team).
 # The main build (ci.yml) is Vane's.
 name: cushion
@@ -45,7 +45,7 @@ jobs:
           xvfb-run -a $H Cushion/build-plugin/Cushion_artefacts/Release/LV2/Cushion.lv2
       - name: The user's presets (save, recall, save over, delete, in a temporary folder)
         run: xvfb-run -a Cushion/build-plugin/cushion-presetcheck_artefacts/Release/cushion-presetcheck
-      - name: Keep (Cushion adds its wet and dry sound to another piece's take, in a temporary library)
+      - name: Keep (Cushion adds its sound, MIDI and chords to another piece's take, and keeps a take itself, in a temporary library)
         run: xvfb-run -a Cushion/build-plugin/cushion-keepcheck_artefacts/Release/cushion-keepcheck
       - name: Draw the panel
         run: |
@@ -62,11 +62,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # (installed into ~/Library/Audio/Plug-Ins on the runner, where auval looks)
-      - name: Build the plugin (AU, VST3) and the host check
+      - name: Build the plugin (AU, VST3, CLAP) and the host check
         run: |
           cmake -S Cushion -B Cushion/build-plugin -DCMAKE_BUILD_TYPE=Release -DCUSHION_PLUGIN=ON \
             -DENKERLI_INSTALL_PLUGINS=ON -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-          cmake --build Cushion/build-plugin --config Release --parallel 3 --target Cushion_AU Cushion_VST3 cushion-hostcheck
+          cmake --build Cushion/build-plugin --config Release --parallel 3 --target Cushion_AU Cushion_VST3 Cushion_CLAP cushion-hostcheck
       - name: auval (Apple's own check of an Audio Unit)
         run: |
           killall -9 AudioComponentRegistrar 2>/dev/null || true
@@ -81,6 +81,7 @@ jobs:
           mkdir -p dist
           ditto -c -k --keepParent Cushion/build-plugin/Cushion_artefacts/Release/AU/Cushion.component dist/Cushion.component.zip
           ditto -c -k --keepParent Cushion/build-plugin/Cushion_artefacts/Release/VST3/Cushion.vst3 dist/Cushion.vst3.zip
+          ditto -c -k --keepParent Cushion/build-plugin/Cushion_artefacts/Release/CLAP/Cushion.clap dist/Cushion.clap.zip
       - uses: actions/upload-artifact@v4
         with:
           name: cushion-macos

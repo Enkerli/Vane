@@ -199,6 +199,8 @@ private:
     juce::ComboBox engineBox;
     cushionui::PresetBox presetBox;   // the factory presets (Source/Presets.h), the user's, and save / delete
     juce::TextEditor groupBox;        // GROUP: the takes this Cushion adds its sound to (CushionKeep.h)
+    juce::TextButton keepButton;      // KEEP: the last phrase heard, as a take (the group's, with a Group set)
+    juce::String shownKeep;           // the keep status last shown in the hint bar
     void showPreset();                // its text: the preset, and "(edited)" once a knob has moved
     void fillPresetMenu();
     void presetChosen (int id);

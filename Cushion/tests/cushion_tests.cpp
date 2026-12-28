@@ -5,6 +5,7 @@
 #include "CushionReverb.h"
 #include "Presets.h"
 #include "TakeRing.h"
+#include "MidiRing.h"
 #include "Follows.h"
 
 #include <cmath>
@@ -439,6 +440,64 @@ static void followsMeasure()
     CHECK (follows::similarity (played, phrase (1, 8.0, 0.5, 0.5), kFs) < same, "half a second late is beyond the lag allowed");
 }
 
+// Cushion's memory of MIDI (MidiRing.h): notes and the suite's frames kept in order and cut by sample; other SysEx and
+// system messages left out; a chord message split over several frames put back together.
+static void midiRing()
+{
+    MidiRing m;
+    m.prepare();
+    const uint8_t on[3] { 0x90, 60, 100 }, off[3] { 0x80, 60, 0 }, cc[3] { 0xb0, 2, 64 }, clock[1] { 0xf8 };
+    const uint8_t other[6] { 0xf0, 0x43, 0x10, 0x01, 0x02, 0xf7 };
+    CHECK (m.add (100, on, 3) && m.add (200, cc, 3) && m.add (300, off, 3), "short messages are kept");
+    CHECK (! m.add (150, clock, 1) && ! m.add (160, other, sizeof other), "clock and other makers' SysEx are not");
+    const std::string json = "{\"type\":\"chord\",\"body\":{\"symbol\":\"Cmaj7\",\"pcs\":2193,\"next\":\"Dm7\"}}";
+    const auto frames = SuiteFrames::encode (json, 77, 16);   // small chunks: several frames
+    CHECK (frames.size() > 2, "the message spans several frames (%d)", (int) frames.size());
+    int64_t at = 250;
+    for (const auto& f : frames) CHECK (m.add (at++, f.data(), f.size()), "a suite frame is kept");
+    MidiRing::Cut c;
+    m.cut (150, 1000, c);
+    CHECK (c.events.size() == 2 && c.events[0].pos == 200 && c.events[1].pos == 300, "the cut holds what fell inside it (%d)", (int) c.events.size());
+    CHECK (c.frames.size() == frames.size(), "every frame comes back (%d)", (int) c.frames.size());
+    const auto msgs = SuiteFrames::messages (c.frames);
+    CHECK (msgs.size() == 1 && msgs[0].json == json, "the message is put back together");
+    CHECK (msgs.size() == 1 && msgs[0].pos == at - 1, "at its last frame's sample");
+    // a frame whose packing is broken is skipped, not misread
+    auto bad = frames[0]; bad[12] = 0x80 | 0x01;
+    CHECK (! MidiRing::suiteFrame (bad.data(), bad.size()), "a data byte with its top bit set is no suite frame");
+    // non-ASCII text survives the 7-bit packing
+    const std::string accents = "{\"type\":\"chord\",\"body\":{\"symbol\":\"B\u266d7\"},\"note\":\"\xc3\xa9\"}";
+    std::vector<MidiRing::Frame> fs;
+    for (const auto& f : SuiteFrames::encode (accents, 3)) fs.push_back ({ 0, f });
+    const auto back = SuiteFrames::messages (fs);
+    CHECK (back.size() == 1 && back[0].json == accents, "bytes over 127 come back whole");
+}
+
+// The last phrase (TakeRing::lastPhrase): from the first sound after two seconds of quiet to the last.
+static void lastPhrase()
+{
+    TakeRing r;
+    r.prepare (kFs, 10.0);
+    std::vector<float> zero (480, 0.0f);
+    int64_t s = 0, e = 0;
+    CHECK (! r.lastPhrase (s, e), "nothing played: no phrase");
+    auto run = [&] (double seconds, bool playing)
+    {
+        for (int b = 0; b < (int) (seconds * kFs / 480); ++b)
+        {
+            const int64_t at = r.written();
+            r.addDry (zero.data(), nullptr, 480, 0);
+            if (playing) r.active (at, at + 480);
+            r.addWet (zero.data(), nullptr, 480);
+        }
+    };
+    run (1.0, true); run (1.0, false); run (1.0, true);   // a one-second gap joins the phrase
+    run (3.0, false); run (2.0, true); run (0.5, false);   // three seconds of quiet start a new one
+    CHECK (r.lastPhrase (s, e), "a phrase");
+    CHECK (std::abs ((double) s / kFs - 6.0) < 0.02 && std::abs ((double) e / kFs - 8.0) < 0.02,
+           "the last phrase is 6 s to 8 s (%.2f to %.2f)", (double) s / kFs, (double) e / kFs);
+}
+
 int main (int argc, char**)
 {
 #if defined(__SSE__) || defined(__x86_64__)
@@ -462,6 +521,8 @@ int main (int argc, char**)
     clockMarks();
     takeRing();
     followsMeasure();
+    midiRing();
+    lastPhrase();
     std::printf (fails ? "cushion-tests: %d failures\n" : "cushion-tests: ok\n", fails);
     return fails != 0;
 }

@@ -37,7 +37,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return "Cushion"; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; }   // kept for takes (CushionKeep.h); the sound ignores it
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override;
@@ -86,6 +86,10 @@ public:
     void updateTrackProperties (const TrackProperties&) override;
     // (the checks) the answer to other pieces' Keep: look for calls now, and hear what each answer came to
     cushion::KeepAnswer* keepAnswerForChecks() { return keepAnswer.get(); }
+    // KEEP (CushionKeep.h): keep the last phrase heard as a take of Cushion's own (the group's, with a Group set);
+    // what it did, in words for the panel. Message thread.
+    juce::String keepNow (const juce::String& title = {}) { return keepAnswer != nullptr ? keepAnswer->keep (title) : juce::String(); }
+    juce::String keepStatus() const { return keepAnswer != nullptr ? keepAnswer->status() : juce::String(); }
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
@@ -142,6 +146,9 @@ private:
 
     // Keep (CushionKeep.h): the last two minutes of the input and the output, and the answer to other pieces' Keep
     cushion::TakeRing takeRing;
+    cushion::MidiRing midiRing;   // the MIDI it was sent, for the same takes
+    std::atomic<double> hostBpm { 0.0 };   // the host's tempo and time signature (num * 100 + den), 0: none
+    std::atomic<int> hostMeter { 0 };
     std::unique_ptr<cushion::KeepAnswer> keepAnswer;
     cushion::KeepAnswer::Sound soundForTakes();
     juce::String trackName, trackColour;   // message thread
