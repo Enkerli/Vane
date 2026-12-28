@@ -118,6 +118,30 @@ glide, the reflections and the pre-delay crossfade to their new pattern, Size gl
 bends in pitch a little while it moves, as a tape would), and a new Room is a second network that takes the input
 over while the old one rings out. `cushion-tests` measures it (DESIGN.md, "Moving a knob").
 
+## Takes: Keep, and what Cushion adds to other pieces' takes
+
+Cushion remembers the last two minutes of what came in, what it played, and (since 2026-12-28) the MIDI it was sent.
+Nothing is kept on disk until someone presses Keep.
+
+**When another piece keeps a take** (Vane, Frankensax, another Cushion), Cushion adds its part beside that take's
+files: its wet and dry sound, and, when MIDI reached it, `<take> cushion.mid` with the notes, the controllers, and the
+chords a piece upstream sent as the suite's SysEx (GloriArp, Progression Studio). It leaves out notes the instrument it
+heard kept already, and chords the take has already. With a **Group** set (the field beside Keep), it adds to that
+group's takes and to takes with no group whose sound it heard.
+
+**Keep** (the button beside the Group field) keeps the last phrase Cushion heard: from the first sound or note after
+two seconds of quiet, to the last, with the room's tail. It is for a track whose instrument keeps no takes of its own
+(a hardware synth, Menagerie, Swoop), or Cushion on a group's bus. The take goes to `Takes/Groups/<date time> <group>/`
+with a Group set, else `Takes/Cushion/<date time> Cushion/`, inside the suite's takes folder (`~/Music/MTILT/Takes`
+on a Mac). Its lanes: the sound that came in (the take's main sound), the room, the notes and the chords. Members of
+the group then have 20 seconds after the take's end to add their parts; the hint bar names them as they come, and
+then Cushion writes the take's library item.
+
+**MIDI into Cushion, by format.** VST3, CLAP and LV2 take MIDI. The AU stays an effect (`aufx`) so Logic sessions keep
+it, and an AU effect gets no MIDI: in Logic, Cushion keeps sound only. In Bitwig, notes that reach the track reach
+Cushion after the instrument; if they don't, put a Note Receiver before Cushion. The suite's SysEx reaches it only
+where the host passes SysEx (CLAP in Bitwig does; VST3 can't carry it).
+
 ## Build
 
 The core (`Source/CushionReverb.h`) is one header with no dependencies. The tools and tests need only a C++17
