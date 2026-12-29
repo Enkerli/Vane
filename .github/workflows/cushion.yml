@@ -11,6 +11,18 @@ on:
     paths: [ "Cushion/**", "Source/Takes/**", ".github/workflows/cushion.yml" ]
   workflow_dispatch:
 
+# One build per branch and event (Dec 29): a newer push replaces a queued or
+# running build of its branch; on main it only replaces one still waiting.
+# A pull request from a branch of this repository builds no Mac job (the
+# branch's push builds the same commit and its checks show on the pull
+# request), and the iPadOS simulator build runs on main and hand-started runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Cushion's Mac jobs stay on GitHub's Macs: the macOS one installs the plugin
+# into ~/Library/Audio/Plug-Ins for auval, which must never happen on a Mac
+# someone plays on.
 jobs:
   core:
     runs-on: ubuntu-latest
@@ -58,6 +70,7 @@ jobs:
           path: cushion-panel*.png
 
   plugin-macos:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,6 +102,7 @@ jobs:
           retention-days: 30
 
   plugin-ios:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
