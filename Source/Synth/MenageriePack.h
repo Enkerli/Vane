@@ -33,14 +33,15 @@ namespace vane::menageriepack
 {
     namespace mg = menagerie;
 
-    // The engines offered: Menagerie's own, in its order, without the two that need something from outside
-    // (Clair, a source of its own here; a Fieldwork study, which needs the study it learned).
+    // The engines offered: Menagerie's own, in its order, without the three it borrows (Clair and WindCore, sources
+    // of their own here; a Fieldwork study, which needs the study it learned).
     inline const std::vector<int>& engines()
     {
         static const std::vector<int> e = [] {
             std::vector<int> v;
             for (int i = 0; i < mg::kEngineCount; ++i)
-                if (! mg::kEngines[i].needsStudy && std::strcmp (mg::kEngines[i].id, "clair") != 0) v.push_back (i);
+                if (! mg::kEngines[i].needsStudy && std::strcmp (mg::kEngines[i].id, "clair") != 0
+                    && std::strcmp (mg::kEngines[i].id, "windcore") != 0) v.push_back (i);
             return v;
         }();
         return e;
